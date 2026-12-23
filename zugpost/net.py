@@ -653,12 +653,15 @@ def folder_command(store, acc, cmd, *paths):
 
 
 # --- SMTP ----------------------------------------------------------------
+HELO = "[127.0.0.1]"  # sonst fragt Python den Rechnernamen ab: dauert auf dem Mac viele Sekunden und verrät ihn dem Server
+
+
 def smtp_connect(acc):
     h, p, sec = acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_sec"]
     if sec == "ssl":
-        s = smtplib.SMTP_SSL(h, p, timeout=TIMEOUT, context=tls())
+        s = smtplib.SMTP_SSL(h, p, HELO, timeout=TIMEOUT, context=tls())
     else:
-        s = smtplib.SMTP(h, p, timeout=TIMEOUT)
+        s = smtplib.SMTP(h, p, HELO, timeout=TIMEOUT)
         if sec == "starttls":
             s.starttls(context=tls())
         elif h not in ("localhost", "127.0.0.1", "::1"):
