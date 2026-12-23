@@ -145,6 +145,17 @@ class ImageText:
             z = t.cellAt(0, k); c = z.firstCursorPosition(); c.setPosition(z.lastCursorPosition().position(), QTextCursor.KeepAnchor); f = QTextCharFormat(); f.setFontWeight(QFont.Bold); c.mergeCharFormat(f); c.mergeBlockCharFormat(f); q = QTextTableCellFormat(z.format().toTableCellFormat()); q.setBackground(QColor("#3a4850" if is_dark() else "#e6ecef")); z.setFormat(q)
 
 
+def marked(table):
+    """Ist das die Tabelle einer gestalteten Signatur?"""
+    from .ui_signature import has_mark
+    b = table.firstCursorPosition().block(); last = table.lastCursorPosition().block().blockNumber()
+    while b.isValid() and b.blockNumber() <= last:
+        if has_mark(b):
+            return True
+        b = b.next()
+    return False
+
+
 def plain(doc):
     """Textfassung: Tabellenzeilen mit | getrennt, Bilder als Hinweis"""
     from PySide6.QtGui import QTextFrame
@@ -158,7 +169,12 @@ def plain(doc):
     out = []; it = doc.rootFrame().begin()
     while not it.atEnd():
         f, b = it.currentFrame(), it.currentBlock()
-        if isinstance(f, QTextTable):
+        if isinstance(f, QTextTable) and marked(f):
+            x, b, last = [], f.firstCursorPosition().block(), f.lastCursorPosition().block().blockNumber()
+            while b.isValid() and b.blockNumber() <= last:
+                x += [l.strip() for l in clean(b.text()).replace("[Bild]", "").split("\n") if l.strip()]; b = b.next()
+            out += ["-- "] + x
+        elif isinstance(f, QTextTable):
             out += [" | ".join(cell(f.cellAt(r, k)) for k in range(f.columns()) if f.cellAt(r, k).column() == k and f.cellAt(r, k).row() == r) for r in range(f.rows())]
         elif isinstance(f, QTextFrame):
             out.append(clean("\n".join(f.firstCursorPosition().block().text().splitlines())))

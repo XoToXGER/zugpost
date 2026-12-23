@@ -234,10 +234,10 @@ class Settings(QDialog):
         u.textChanged.connect(save); f.addRow(label("Zitierter Text, Adressen und Links werden nicht geprüft.", "dim", True))
 
     def signatures(self, l):
-        g = lambda: dict(self.s.get("signatures", {})); l.addWidget(label("Jedes Konto hat eine eigene Signatur (Einstellungen > Konten). Hier legst du weitere an und bestimmst, welche wann erscheint.", "dim", True)); w = self.listpage(l, [("Neu …", lambda: new()), ("Löschen", lambda: dele())]); e = QPlainTextEdit(); e.setMaximumHeight(110); l.addWidget(e); f = QFormLayout(); l.addLayout(f)
+        g = lambda: dict(self.s.get("signatures", {})); l.addWidget(label("Jedes Konto hat eine eigene Signatur (Einstellungen > Konten). Hier legst du weitere an, auf Wunsch gestaltet mit Logo oder Foto, und bestimmst, welche wann erscheint.", "dim", True)); w = self.listpage(l, [("Gestalten …", lambda: design(True)), ("Neu, nur Text …", lambda: new()), ("Bearbeiten …", lambda: design(False)), ("Duplizieren", lambda: double()), ("Löschen", lambda: dele())]); w.itemDoubleClicked.connect(lambda _: design(False)); e = QPlainTextEdit(); e.setMaximumHeight(110); l.addWidget(e); f = QFormLayout(); l.addLayout(f)
 
         def fill(sel=None):
-            self.fill(w, [(n, n, None) for n in sorted(g())]); [w.setCurrentRow(k) for k in range(w.count()) if w.item(k).text() == sel]; e.setEnabled(bool(self.cur(w)))
+            self.fill(w, [(n, n, None) for n in sorted(g())]); [w.setCurrentRow(k) for k in range(w.count()) if w.item(k).text() == sel]; pickd()
             while f.rowCount():
                 f.removeRow(0)
             for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id"):
@@ -249,6 +249,26 @@ class Settings(QDialog):
         def use(a, k, v):
             x = self.s.get("sig_use", {}); y = x.get(str(a)) or ["acc", "acc"]; y[k] = v; x[str(a)] = y; self.s.set("sig_use", x)
 
+        cards = lambda: self.s.get("signature_cards", {})
+
+        def design(fresh):
+            from .ui_signature import Designer
+            n = "" if fresh else self.cur(w)
+            if n and n not in cards():
+                e.setFocus(); return
+            if fresh or n:
+                d = Designer(self.main, n or "", self)
+                if d.exec():
+                    fill(d.name)
+
+        def double():
+            n = self.cur(w); x = g()
+            if n:
+                k = next(f"{n} {i}" for i in range(2, 999) if f"{n} {i}" not in x); x[k] = x[n]; self.s.set("signatures", x); c = cards()
+                if n in c:
+                    c[k] = c[n]; self.s.set("signature_cards", c)
+                fill(k)
+
         def new():
             n, ok = QInputDialog.getText(self, "Signatur", "Name:"); n = n.strip()
             if ok and n:
@@ -257,14 +277,14 @@ class Settings(QDialog):
         def dele():
             n = self.cur(w); x = g()
             if n:
-                x.pop(n, None); self.s.set("signatures", x); u = self.s.get("sig_use", {}); [u.update({k: ["acc" if z == "n:" + n else z for z in v]}) for k, v in u.items()]; self.s.set("sig_use", u); fill()
+                x.pop(n, None); self.s.set("signatures", x); c = cards(); c.pop(n, None); self.s.set("signature_cards", c); u = self.s.get("sig_use", {}); [u.update({k: ["acc" if z == "n:" + n else z for z in v]}) for k, v in u.items()]; self.s.set("sig_use", u); fill()
 
         def pickd(*_):
-            e.blockSignals(True); e.setPlainText(g().get(self.cur(w), "")); e.blockSignals(False); e.setEnabled(bool(self.cur(w)))
+            e.blockSignals(True); e.setPlainText(g().get(self.cur(w), "")); e.blockSignals(False); e.setEnabled(bool(self.cur(w)) and self.cur(w) not in cards())
 
         def edit():
             n = self.cur(w)
-            if n:
+            if n and n not in cards():
                 x = g(); x[n] = e.toPlainText(); self.s.set("signatures", x)
         w.currentItemChanged.connect(pickd); e.textChanged.connect(edit); fill()
 

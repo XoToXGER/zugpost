@@ -234,12 +234,17 @@ QUOTE = re.compile(r"^(Am .{6,60} schrieb .*:|-{8,}.*|On .{6,80} wrote:|--)$")
 stop = lambda t: bool(QUOTE.match(t.strip())) or t.startswith("-- \u2028")
 
 
+def signed(block):
+    from .ui_signature import has_mark
+    return has_mark(block)
+
+
 class Highlighter(QSyntaxHighlighter):
     def __init__(self, doc, main):
         super().__init__(doc); self.main = main
 
     def highlightBlock(self, text):
-        q = self.previousBlockState() == 1 or stop(text); self.setCurrentBlockState(1 if q else 0)
+        q = self.previousBlockState() == 1 or stop(text) or signed(self.currentBlock()); self.setCurrentBlockState(1 if q else 0)
         if q or text.startswith(">"):
             return
         sp = self.main.speller()
@@ -254,7 +259,7 @@ def mistakes(body, main):
     out, b = [], body.document().begin(); sp = main.speller()
     while sp and b.isValid():
         t = b.text()
-        if stop(t):
+        if stop(t) or signed(b):
             break
         if not t.startswith(">"):
             out += [(b.position() + a, n) for a, n in sp.wrong(re.sub(r"\S+@\S+|https?://\S+|www\.\S+", lambda m: " " * len(m[0]), t))]

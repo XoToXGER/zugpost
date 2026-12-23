@@ -4,7 +4,7 @@ from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, Q
 from PySide6.QtGui import QAction, QColor, QImage, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import mailutil as mu, pgp, plat, ui_extra as X, ui_insert as I, ui_ribbon as R
+from . import mailutil as mu, pgp, plat, ui_extra as X, ui_insert as I, ui_ribbon as R, ui_signature as G
 from .ui_common import *
 
 
@@ -70,11 +70,6 @@ class Body(I.ImageText, QTextEdit):
                 a = QAction("Keine Vorschläge", m); a.setEnabled(False); acts.append(a)
             a = QAction("Zum Wörterbuch hinzufügen", m); a.triggered.connect(lambda: (self.win.main.learn(w), self.win.hl.rehighlight())); acts.append(a); s = QAction(m); s.setSeparator(True); m.insertActions(first, acts + [s])
         m.exec(e.globalPos())
-
-
-def sign_html(sig):
-    import html
-    return "<br>".join(html.escape(l) for l in sig.splitlines())
 
 
 def g_ribbon(s):
@@ -144,7 +139,7 @@ class Compose(QMainWindow):
             self.body.setPlainText(body_text)
         else:
             sig = self.signature()
-            self.body.setHtml("<p><br></p>" + (f"<p>-- <br>{sign_html(sig)}</p>" if sig else "") + (quote or ""))
+            self.body.setHtml("<p><br></p>" + (quote or "")); self.put_signature(sig)
         self.cur_sig = self.signature(); self.frm.currentIndexChanged.connect(self.swap_signature)
         for n, t, d in attachments:
             self.add_attachment(n, t, d)
@@ -168,7 +163,7 @@ class Compose(QMainWindow):
         m = m or self.sigs; m.clear()
         for k, t in [("acc", "Signatur des Kontos"), ("none", "Keine")] + [("n:" + n, n) for n in sorted(self.s.get("signatures", {}))]:
             m.addAction(t, lambda k=k: (setattr(self, "named", k), self.swap_signature()))
-        m.addSeparator(); m.addAction("Signaturen verwalten …", lambda: self.main.settings("Signaturen"))
+        m.addSeparator(); m.addAction("Signatur gestalten …", self.design_signature); m.addAction("Signaturen verwalten …", lambda: self.main.settings("Signaturen"))
 
     def touch(self):
         self.dirty = True
@@ -185,7 +180,28 @@ class Compose(QMainWindow):
             return ""
         if k is None:
             k = (self.s.get("sig_use", {}).get(str(a["id"])) or ["acc", "acc"])[int(self.is_reply)]
-        return a["signature"] if k == "acc" else "" if k == "none" else self.s.get("signatures", {}).get(k[2:], "")
+        if k in ("acc", "none"):
+            return a["signature"] if k == "acc" else ""
+        c = self.s.get("signature_cards", {}).get(k[2:]); return "\0" + c["html"] if c else self.s.get("signatures", {}).get(k[2:], "")  # \0 kennzeichnet gestaltete Signaturen
+
+    def put_signature(self, sig):
+        """Vorhandene Signatur ersetzen, sonst vor dem Zitat oder am Ende einsetzen."""
+        d = self.body.document(); r = G.find(d, X.QUOTE); c = QTextCursor(d); c.beginEditBlock()
+        if r:
+            c.setPosition(r[0]); c.setPosition(min(r[1], d.characterCount() - 1), QTextCursor.KeepAnchor); c.removeSelectedText()
+        elif sig:
+            t = d.begin().next()
+            while t.isValid() and not (X.QUOTE.match(t.text().strip()) and t.text().strip() != "--"):
+                t = t.next()
+            if t.isValid():
+                c.setPosition(t.position()); c.insertBlock(); c.movePosition(QTextCursor.PreviousBlock)
+            else:
+                c.movePosition(QTextCursor.End); c.insertBlock()
+        if sig.startswith("\0"):
+            c.insertHtml(self.body.unembed(sig[1:]))
+        elif sig:
+            c.setCharFormat(QTextCharFormat()); c.insertText("-- \u2028" + sig.replace("\n", "\u2028"))
+        c.endEditBlock()
 
     def check_spelling(self, quiet=False):
         if not self.main.speller():
@@ -193,17 +209,14 @@ class Compose(QMainWindow):
         ok = X.SpellDialog(self).run(); quiet or not ok or self.main.say("Rechtschreibprüfung abgeschlossen"); return ok
 
     def swap_signature(self):
-        old, new = self.cur_sig, self.signature(); self.cur_sig = new
-        if old and old != new:
-            c = self.body.document().find("-- \u2028" + old.replace("\n", "\u2028"))
-            t = self.body.document().toRawText(); k = "-- \u2028" + old.replace("\n", "\u2028"); i = t.find(k)
-            if i >= 0:
-                c = QTextCursor(self.body.document()); c.setPosition(i); c.setPosition(i + len(k), QTextCursor.KeepAnchor); c.insertText(("-- \u2028" + new.replace("\n", "\u2028")) if new else "")
-        elif new and not old:
-            t = self.body.document().begin()
-            while t.isValid() and not (X.QUOTE.match(t.text().strip()) and t.text().strip() != "--"):
-                t = t.next()
-            c = QTextCursor(self.body.document()); c.setPosition(t.position()) if t.isValid() else c.movePosition(QTextCursor.End); t.isValid() or c.insertBlock(); c.insertText("-- \u2028" + new.replace("\n", "\u2028")); t.isValid() and c.insertBlock()
+        new = self.signature()
+        if new != self.cur_sig:
+            self.cur_sig = new; self.put_signature(new)
+
+    def design_signature(self):
+        d = G.Designer(self.main, parent=self)
+        if d.exec():
+            self.named = "n:" + d.name; self.cur_sig = None; self.swap_signature()
 
     # Formatierung
     def fmt(self, fn):
@@ -372,6 +385,7 @@ def clean_html(h):
     m = re.search(r"(?is)<body[^>]*>(.*)</body>", h)
     b = m[1] if m else h
     b = re.sub(r"\s*-qt-[\w-]+:[^;\"]*;?", "", b)
+    b = re.sub(r'<a (href="[^"]*")>(?=<span style="([^"]*)"|<img)', lambda m: m[0] if "underline" in (m[2] or "") else f'<a {m[1]} style="text-decoration:none">', b)  # gestaltete Signaturen: Links ohne Unterstreichung
     return f'<html><body style="font-family:sans-serif">{b}</body></html>'
 
 
