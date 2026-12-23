@@ -1,6 +1,7 @@
 """Lokaler Speicher (SQLite). Jede Thread-Instanz bekommt ihre eigene Verbindung."""
 import json, os, re, sqlite3, threading, time
 from pathlib import Path
+from . import plat
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
@@ -40,8 +41,7 @@ CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT, body TEXT D
 
 
 def data_dir():
-    base = os.environ.get("ZUGPOST_HOME") or os.path.join(
-        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "zugpost")
+    base = os.environ.get("ZUGPOST_HOME") or plat.data_home()
     p = Path(base)
     (p / "mail").mkdir(parents=True, exist_ok=True)
     os.chmod(p, 0o700)
@@ -271,7 +271,7 @@ class Store:
             snap = Path(t) / "zugpost.db"
             dst = sqlite3.connect(snap)
             self.db.backup(dst); dst.close()
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | plat.O_BINARY, 0o600)
             with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
                 tar.add(snap, "zugpost.db")
                 tar.add(self.dir / "mail", "mail")

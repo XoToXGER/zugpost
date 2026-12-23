@@ -1,9 +1,10 @@
 import threading, time, traceback
 from datetime import datetime, timedelta
 from PySide6.QtCore import QByteArray, QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QMessageBox, QToolButton
+from .plat import keys, seq
 
 ACCENT = "#2f6f8f"
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
@@ -134,8 +135,8 @@ def action(parent, text, ic=None, slot=None, key=None, check=False, tip=None):
         (a.toggled if check else a.triggered).connect((lambda v: slot(v)) if check else (lambda *_: slot()))
     a.setCheckable(check)
     if key:
-        a.setShortcut(key)
-        a.setToolTip(f"{tip or text} ({a.shortcut().toString()})")
+        a.setShortcut(seq(key))
+        a.setToolTip(f"{tip or text} ({a.shortcut().toString(QKeySequence.NativeText)})")
     elif tip:
         a.setToolTip(tip)
     return a

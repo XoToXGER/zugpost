@@ -1,9 +1,10 @@
 import argparse, json, os, re, shutil, signal, sys, threading, time
 from datetime import datetime, timedelta
-from PySide6.QtCore import QLockFile, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, rules, ui_extra as X
+from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, plat, rules, ui_extra as X
 from .store import Store, data_dir, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -202,13 +203,15 @@ class Engine(QObject):
 
 
 class Main(QMainWindow):
+    lock = None
+
     def __init__(self, store):
         super().__init__(); self.store, self.composers, self.tempdirs, self.quitting = store, set(), [], False; self.last_window, self.voice, self._sp, self.reminders = None, extras.Voice(), (None, None), None; self.setWindowTitle(APP); self.setWindowIcon(app_icon()); self.resize(1240, 780); self.engine = Engine(store); w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0); self.setCentralWidget(w)
         rail = QWidget(); rail.setObjectName("rail"); rv = QVBoxLayout(rail); rv.setContentsMargins(0, 8, 0, 8); rv.setSpacing(0); h.addWidget(rail); self.stack = QStackedWidget(); h.addWidget(self.stack, 1); self.side = X.TaskBar(self); self.side.setVisible(store.get("taskbar", False)); h.addWidget(self.side); self.sb_btn = QToolButton(); self.sb_btn.hide(); self.statusBar().addPermanentWidget(self.sb_btn)
         self.mail, self.cal, self.people, self.tasks, self.notes = MailPage(self), CalendarPage(self), PeoplePage(self), TasksPage(self), NotesPage(self); self.nav = []
         for i, (ic, t, p) in enumerate((("mail", "E-Mail", self.mail), ("calendar", "Kalender", self.cal), ("people", "Kontakte", self.people), ("task", "Aufgaben", self.tasks), ("note", "Notizen", self.notes))):
-            self.stack.addWidget(p); b = button(ic, f"{t} (Strg+{i + 1})", lambda i=i: self.go(i)); b.setCheckable(True); b.setIconSize(QSize(22, 22)); b.setShortcut(f"Ctrl+{i + 1}"); rv.addWidget(b); self.nav.append(b); b._ic = ic
-        rv.addStretch(); self.b_sync = button("sync", "Senden und empfangen (F9)", self.sync_now); self.b_sync.setShortcut("F9"); self.b_set = button("settings", "Einstellungen (Strg+,)", self.settings); self.b_set.setShortcut("Ctrl+,")
+            self.stack.addWidget(p); b = button(ic, keys(f"{t} (Strg+{i + 1})"), lambda i=i: self.go(i)); b.setCheckable(True); b.setIconSize(QSize(22, 22)); b.setShortcut(f"Ctrl+{i + 1}"); rv.addWidget(b); self.nav.append(b); b._ic = ic
+        rv.addStretch(); self.b_sync = button("sync", "Senden und empfangen (F9)", self.sync_now); self.b_sync.setShortcut("F9"); self.b_set = button("settings", keys("Einstellungen (Strg+,)"), self.settings); self.b_set.setShortcut("Ctrl+,")
         for b in (self.b_sync, self.b_set):
             b.setIconSize(QSize(22, 22)); rv.addWidget(b)
         m = QMenu(self.b_sync); m.addAction("Alle Ordner senden und empfangen", self.sync_now); m.addAction("Nur senden", self.send_only); m.addAction("Alle abbrechen", lambda: self.engine.cancel()); m.addAction("Status anzeigen …", self.sync_status); m.addAction("RSS-Feeds …", lambda: X.FeedDialog(self).exec()); m.addSeparator(); self.a_off = m.addAction("Offline arbeiten"); self.a_off.setCheckable(True); self.a_off.setChecked(self.engine.offline); self.a_off.toggled.connect(self.set_offline); self.b_sync.setMenu(m); self.b_sync.setPopupMode(QToolButton.DelayedPopup)
@@ -242,6 +245,11 @@ class Main(QMainWindow):
     def new_thing(self):
         [self.compose, self.cal.new_event, self.people.new, self.tasks.edit, self.notes.new][self.stack.currentIndex()]()
 
+    def open_url(self, u):
+        if u.startswith("mailto:"):
+            from PySide6.QtCore import QUrl
+            self.mail.reader.open_link(QUrl(u))
+
     def show_up(self):
         self.showNormal() if self.isMinimized() else self.show(); self.raise_(); self.activateWindow()
 
@@ -266,9 +274,9 @@ class Main(QMainWindow):
 
     def speller(self):
         """Gemeinsame Prüfung für alle Schreibfenster; None, wenn aus oder nicht installiert."""
-        have = extras.dictionaries() if self.store.get("spell", True) else []; want = self.store.get("spell_langs") or [x for x in ("de_DE", "en_US") if x in have] or have[:1]; k = ",".join(x for x in want if x in have)
+        have = extras.dictionaries() if self.store.get("spell", True) else []; want = self.store.get("spell_langs") or extras.usual(have); k = ",".join(x for x in want if x in have)
         if self._sp[0] != k:
-            self._sp[1] and self._sp[1].close(); self._sp = (k, extras.Speller(k, self.store.get("user_words", [])) if k else None)
+            self._sp[1] and self._sp[1].close(); self._sp = (k, extras.speller(k, self.store.get("user_words", [])) if k else None)
         return self._sp[1] if self._sp[1] and self._sp[1].p else None
 
     def learn(self, w):
@@ -278,7 +286,7 @@ class Main(QMainWindow):
         if self.voice.stop():
             return
         if not self.voice.say(text[:100000], self.store.get("voice_lang", "de")):
-            tell(self, "Vorlesen", "Dafür wird das Paket espeak-ng gebraucht:\nsudo pacman -S espeak-ng")
+            tell(self, "Vorlesen", plat.hint("voice"))
 
     def set_offline(self, on):
         self.engine.offline = on; self.store.set("offline", on); self.say("Offline. Änderungen werden später übertragen." if on else "Wieder online"); on or (self.engine.sync(), self.engine.google())
@@ -453,7 +461,7 @@ class Main(QMainWindow):
     def restore(self):
         f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", os.path.expanduser("~"), "Sicherung (*.tar.gz)")
         if f and ask(self, "Sicherung zurückspielen", "Der aktuelle Stand wird ersetzt und Zugpost danach beendet. Der bisherige Ordner bleibt als Kopie erhalten.", "Zurückspielen", danger=True):
-            self.engine.shutdown(); self.store.close()
+            self.engine.shutdown(); self.store.close(); self.lock and self.lock.unlock()  # Windows verschiebt keinen Ordner mit offenen Dateien
             try:
                 restore_backup(f, self.store.dir); tell(self, APP, "Fertig. Bitte Zugpost neu starten.")
             except Exception as e:
@@ -521,9 +529,68 @@ class Main(QMainWindow):
         self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
 
 
+class Events(QObject):
+    """macOS meldet mailto-Links und das Beenden über das Menü als Ereignis."""
+    window, waiting = None, ""
+
+    def eventFilter(self, o, e):
+        if e.type() == QEvent.FileOpen:
+            u = e.url().toString()
+            if self.window:
+                self.window.show_up(); self.window.open_url(u)
+            else:
+                self.waiting = u
+            return True
+        if e.type() == QEvent.Quit and self.window:
+            self.window.quitting = True
+        return False
+
+
+def channel(folder):
+    import hashlib
+    return "zugpost-" + hashlib.sha1(str(folder).encode()).hexdigest()[:16]
+
+
+def call_running(folder, text):
+    """Dem schon laufenden Zugpost Bescheid geben."""
+    s = QLocalSocket(); s.connectToServer(channel(folder))
+    if not s.waitForConnected(1500):
+        return False
+    s.write(text.encode()); s.flush(); s.waitForBytesWritten(1500); s.disconnectFromServer(); return True
+
+
+def listen(window, folder):
+    v = QLocalServer(window); v.setSocketOptions(QLocalServer.UserAccessOption); QLocalServer.removeServer(channel(folder))
+
+    def new():
+        c = v.nextPendingConnection()
+
+        def read():
+            t = bytes(c.readAll()).decode("utf-8", "replace")[:20000]; window.show_up(); window.open_url(t)
+        c.readyRead.connect(read); c.disconnected.connect(c.deleteLater); c.bytesAvailable() and read()
+    v.newConnection.connect(new); v.listen(channel(folder)); return v
+
+
+def probe(w, path):
+    """Selbsttest des gebauten Programms: Fenster zeichnen, wichtige Teile ansprechen, Ergebnis schreiben."""
+    import zoneinfo
+    from .ui_mail import WEB
+    out = dict(version=VERSION, system=sys.platform, web=WEB, zone=ical.local_tz_name(), berlin=str(zoneinfo.ZoneInfo("Europe/Berlin")), languages=extras.dictionaries(), voice=(plat.voice_command("de") or [""])[0], frozen=bool(getattr(sys, "frozen", False)))
+    try:
+        import keyring
+        out["keyring"] = type(keyring.get_keyring()).__module__; k = "x" * 3000; out["secret"] = net.secret_set("probe", k); net._memory.clear(); out["secret_long"] = net.secret_get("probe") == k; net.secret_del("probe"); out["secret_gone"] = net.secret_get("probe") is None
+    except Exception as e:
+        out["keyring"] = repr(e)
+    sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))
+
+    def end():
+        out["messages"] = w.mail.model.total; w.grab().save(path + ".png"); w.go(1); QApplication.processEvents(); w.grab().save(path + "-kalender.png"); open(path, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False, indent=1)); w.store.run("DELETE FROM outbox"); w.quit()
+    QTimer.singleShot(8000, end); QApplication.instance().exec(); return 0
+
+
 def main():
-    p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
-    signal.signal(signal.SIGINT, signal.SIG_DFL); QApplication.setDesktopFileName("zugpost"); app = QApplication(sys.argv[:1]); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
+    p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("--probe", metavar="DATEI", help=argparse.SUPPRESS); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
+    signal.signal(signal.SIGINT, signal.SIG_DFL); plat.startup(); QApplication.setDesktopFileName("zugpost"); app = QApplication(sys.argv[:1]); app.setWindowIcon(app_icon()); ev = Events(app); app.installEventFilter(ev); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
     from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
     tr = QTranslator(app); QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany)); tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)) and app.installTranslator(tr); app.setProperty("base_font", app.font())
     if a.demo:
@@ -533,20 +600,24 @@ def main():
     else:
         s = Store(); lock = QLockFile(str(s.dir / "lock")); lock.setStaleLockTime(0)
         if not lock.tryLock(200):
+            if call_running(s.dir, a.mailto or "zeigen"):
+                return 0
             tell(None, APP, "Zugpost läuft bereits."); return 1
     n = s.get("font_size", 0)
     if n:
         f = app.font(); f.setPointSize(n); app.setFont(f)
-    apply_theme(s.get("theme", "system")); w = Main(s); w.show()
+    apply_theme(s.get("theme", "system")); w = Main(s); ev.window = w; w.show()
     if not a.demo:
+        w.lock = lock; listen(w, s.dir)
         w.engine.start()
         if not s.one("SELECT 1 FROM accounts WHERE kind='imap'"):
             QTimer.singleShot(300, lambda: AccountDialog(w).exec() and (w.mail.refresh(), w.engine.sync()))
     else:
         w.engine.offline = True
-    if a.mailto and a.mailto.startswith("mailto:"):
-        from PySide6.QtCore import QUrl
-        QTimer.singleShot(500, lambda: w.mail.reader.open_link(QUrl(a.mailto)))
+    if a.probe:
+        return probe(w, a.probe)
+    if a.mailto or ev.waiting:
+        QTimer.singleShot(500, lambda: w.open_url(a.mailto or ev.waiting))
     r = app.exec(); s.close()
     if a.demo:
         shutil.rmtree(d, ignore_errors=True)

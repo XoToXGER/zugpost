@@ -2,7 +2,7 @@ import json, os, time, webbrowser
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from . import APP, VERSION, extras, mailutil as mu, net, rules, ui_extra as X
+from . import APP, VERSION, extras, mailutil as mu, net, plat, rules, ui_extra as X
 from .ui_common import *
 from .ui_misc import boxes
 
@@ -188,13 +188,13 @@ class Settings(QDialog):
         f = self.form(l); self.co(f, "undo_seconds", "Senden rückgängig machen", [(0, "Aus"), (5, "5 Sekunden"), (10, "10 Sekunden"), (30, "30 Sekunden"), (60, "1 Minute")], 10); c = QFontComboBox(); c.setCurrentFont(self.s.get("compose_font") or c.currentFont()); c.activated.connect(lambda: self.s.set("compose_font", c.currentFont().family())); f.addRow("Schriftart", c); self.co(f, "compose_size", "Schriftgröße", [(x, f"{x} pt") for x in (9, 10, 11, 12, 14)], 11); Q = [("indent", "Text eingerückt einfügen"), ("include", "Text einfügen"), ("prefix", "Mit > vor jeder Zeile"), ("attach", "Als Anlage anfügen"), ("none", "Nicht einfügen")]
         self.co(f, "quote_reply", "Beim Antworten", Q, "indent"); self.co(f, "quote_forward", "Beim Weiterleiten", [Q[1], Q[2], Q[3]], "include"); self.co(f, "autosave", "Entwürfe automatisch speichern", [(0, "Aus"), (10, "alle 10 Sekunden"), (30, "alle 30 Sekunden"), (180, "alle 3 Minuten")], 30); self.co(f, "default_acc", "Standardkonto", [(0, "Erstes Konto")] + [(a["id"], a["email"]) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id")], 0); self.ch(f, "always_default_acc", "Neue Nachrichten immer mit dem Standardkonto schreiben", False)
         self.part(f, "Vorgaben für neue Nachrichten"); self.ch(f, "compose_plain", "Nur Text statt HTML senden", False); self.co(f, "def_importance", "Wichtigkeit", [(0, "Normal"), (1, "Hoch"), (-1, "Niedrig")], 0); self.co(f, "def_sensitivity", "Vertraulichkeit", X.MessageOptions.SENS, ""); self.ch(f, "def_receipt", "Lesebestätigung anfordern", False); self.ch(f, "def_dsn", "Übermittlungsbestätigung anfordern", False)
-        self.part(f, "Senden und Eingeben"); self.ch(f, "send_now", "Sofort senden, sonst erst beim nächsten Abruf", True); self.ch(f, "ctrl_enter", "Mit Strg+Eingabe senden", True); self.ch(f, "check_att", "Warnen, wenn ein erwähnter Anhang fehlt", True); self.ch(f, "paste_plain", "Immer nur Text einfügen, ohne Formatierung", False); self.ch(f, "resolve_names", "Namen beim Senden durch die Adresse aus den Kontakten ersetzen", True); self.ch(f, "autocomplete", "Adressen beim Eintippen vorschlagen", True); b = QPushButton("Gemerkte Adressen vergessen"); b.setToolTip("Vorgeschlagen werden danach nur noch Kontakte und neue Absender"); b.setMaximumWidth(260); b.clicked.connect(lambda: (self.s.set("ac_since", int(time.time())), b.setText("Erledigt"))); f.addRow("", b)
+        self.part(f, "Senden und Eingeben"); self.ch(f, "send_now", "Sofort senden, sonst erst beim nächsten Abruf", True); self.ch(f, "ctrl_enter", keys("Mit Strg+Eingabe senden"), True); self.ch(f, "check_att", "Warnen, wenn ein erwähnter Anhang fehlt", True); self.ch(f, "paste_plain", "Immer nur Text einfügen, ohne Formatierung", False); self.ch(f, "resolve_names", "Namen beim Senden durch die Adresse aus den Kontakten ersetzen", True); self.ch(f, "autocomplete", "Adressen beim Eintippen vorschlagen", True); b = QPushButton("Gemerkte Adressen vergessen"); b.setToolTip("Vorgeschlagen werden danach nur noch Kontakte und neue Absender"); b.setMaximumWidth(260); b.clicked.connect(lambda: (self.s.set("ac_since", int(time.time())), b.setText("Erledigt"))); f.addRow("", b)
 
     def spelling(self, l):
         have = extras.dictionaries(); f = self.form(l)
         if not have:
-            f.addRow(label("Es ist kein Wörterbuch installiert. So kommt die Prüfung dazu:\nsudo pacman -S hunspell hunspell-de hunspell-en_us", "dim", True))
-        self.ch(f, "spell", "Rechtschreibung beim Schreiben prüfen", True); self.ch(f, "spell_before", "Vor jedem Senden prüfen", False); w = QListWidget(); w.setMaximumHeight(130); on = self.s.get("spell_langs") or [x for x in ("de_DE", "en_US") if x in have]
+            f.addRow(label("Es ist kein Wörterbuch vorhanden.\n" + plat.hint("spell"), "dim", True))
+        self.ch(f, "spell", "Rechtschreibung beim Schreiben prüfen", True); self.ch(f, "spell_before", "Vor jedem Senden prüfen", False); w = QListWidget(); w.setMaximumHeight(130); on = self.s.get("spell_langs") or extras.usual(have)
         for x in have:
             i = QListWidgetItem(x); i.setCheckState(Qt.Checked if x in on else Qt.Unchecked); w.addItem(i)
         w.itemChanged.connect(lambda _: self.s.set("spell_langs", [w.item(k).text() for k in range(w.count()) if w.item(k).checkState() == Qt.Checked])); f.addRow("Wörterbücher", w); u = QPlainTextEdit("\n".join(self.s.get("user_words", []))); u.setPlaceholderText("Ein Wort je Zeile"); f.addRow("Eigene Wörter", u)
@@ -279,7 +279,7 @@ class Settings(QDialog):
         g = lambda: self.s.get("quicksteps", X.STEPS)
 
         def put(x):
-            self.s.set("quicksteps", x); self.main.mail.bind_steps(); self.fill(w, [(k, q["name"] + (f"   ({q['key'].replace('Ctrl', 'Strg').replace('Shift', 'Umschalt')})" if q.get("key") else ""), None) for k, q in enumerate(x)])
+            self.s.set("quicksteps", x); self.main.mail.bind_steps(); self.fill(w, [(k, q["name"] + (f"   ({keys(q['key'].replace('Ctrl', 'Strg').replace('Shift', 'Umschalt'))})" if q.get("key") else ""), None) for k, q in enumerate(x)])
 
         def edit(new=False):
             k = self.cur(w); x = g()
@@ -299,7 +299,7 @@ class Settings(QDialog):
         self.part(f, "Archivieren"); self.co(f, "autoarchive", "Alte gelesene Nachrichten archivieren", [(0, "Aus"), (3, "nach 3 Monaten"), (6, "nach 6 Monaten"), (12, "nach 1 Jahr"), (24, "nach 2 Jahren")], 0); f.addRow(label("Gilt für die Posteingänge, einmal am Tag. Ziel ist der Archivordner desselben Kontos; auf dem Server wird nichts gelöscht.", "dim", True)); h = QHBoxLayout(); [h.addWidget(X.push(t, fn)) for t, fn in (("Von Hand archivieren …", lambda: (X.ArchiveDialog(self.main).exec(), self.main.mail.changed())), ("Postfachgröße …", lambda: X.SizeDialog(self.main).exec()))]; h.addStretch(); f.addRow(h)
 
     def help(self, l):
-        t = X.table(["Taste", "Wirkung"], 1); t.setColumnWidth(0, 210); t.setRowCount(len(X.SHORTCUTS)); [t.setItem(r, c, X.QTableWidgetItem(x[c])) for r, x in enumerate(X.SHORTCUTS) for c in (0, 1)]; l.addWidget(t, 1); l.addWidget(label(f"{APP} {VERSION}. Die ausführliche Anleitung steht in der Datei LIESMICH, nach der Installation unter /usr/share/doc/zugpost.", "dim", True))
+        t = X.table(["Taste", "Wirkung"], 1); t.setColumnWidth(0, 210); t.setRowCount(len(X.SHORTCUTS)); [t.setItem(r, c, X.QTableWidgetItem(keys(x[c]) if c == 0 else x[c])) for r, x in enumerate(X.SHORTCUTS) for c in (0, 1)]; l.addWidget(t, 1); l.addWidget(label(f"{APP} {VERSION}. Die ausführliche Anleitung steht in der Datei LIESMICH" + (", nach der Installation unter /usr/share/doc/zugpost." if not (plat.WIN or plat.MAC) else " auf der Projektseite."), "dim", True))
 
     def calendar(self, l):
         f = self.form(l); H = [(i, f"{i:02d}:00") for i in range(24)]; self.co(f, "first_day", "Woche beginnt am", [(0, "Montag"), (5, "Samstag"), (6, "Sonntag")], 0); self.co(f, "work_start", "Arbeitsbeginn", H, 8); self.co(f, "work_end", "Arbeitsende", H, 17); r = QHBoxLayout()

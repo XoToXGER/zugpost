@@ -1,7 +1,9 @@
 """Durchgängige Abläufe der Oberfläche gegen Testserver."""
 import imaplib, json, os, subprocess, sys, tempfile, time, traceback, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1"); os.environ["TZ"] = "Europe/Berlin"; time.tzset()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1")
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Europe/Berlin"; time.tzset()
 from datetime import datetime, timedelta
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication

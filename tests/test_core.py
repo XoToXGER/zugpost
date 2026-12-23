@@ -2,7 +2,9 @@
 import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-os.environ["TZ"] = "Europe/Berlin"; time.tzset()
+
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Europe/Berlin"; time.tzset()
 from zugpost import ical, mailutil as mu, pgp, rules
 from zugpost.store import Store, restore_backup
 

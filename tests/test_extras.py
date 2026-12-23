@@ -1,13 +1,15 @@
 """Funktionen aus 0.3.0: Logik und Oberfläche ohne Netz."""
 import json, os, shutil, stat, sys, tempfile, time, traceback, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1"); os.environ["TZ"] = "Europe/Berlin"; time.tzset()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1")
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Europe/Berlin"; time.tzset()
 from datetime import date, datetime, timedelta
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
-from zugpost import app as A, extras as E, ical, mailutil as mu, rules, ui_cal, ui_compose, ui_extra as X, ui_mail, ui_misc, ui_settings
+from zugpost import app as A, extras as E, ical, mailutil as mu, plat, rules, ui_cal, ui_compose, ui_extra as X, ui_mail, ui_misc, ui_settings
 from zugpost.store import Store
 
 errors = []; sys.excepthook = lambda *a: (errors.append(a), traceback.print_exception(*a)); said = []; answer = [True]
@@ -64,12 +66,33 @@ class Logik(unittest.TestCase):
         d = "Vorname;Nachname;Firma;E-Mail-Adresse;E-Mail 2: Adresse;Telefon geschäftlich;Mobiltelefon;Fax geschäftlich;Geburtstag;Ort geschäftlich;Notizen\nJörg;Maß;ACME;joerg@x.de;j2@x.de;0123 456;0170 1;0999 999;24.12.1980;Köln;\"a\nb\"\n;;;;;;;;;;\n".encode("cp1252"); c = E.parse_contacts_csv(d); self.assertEqual(len(c), 1); self.assertEqual((c[0]["name"], c[0]["emails"], c[0]["phones"], c[0]["birthday"], c[0]["address"], c[0]["notes"]), ("Jörg Maß", ["joerg@x.de", "j2@x.de"], ["0123 456", "0170 1"], "1980-12-24", "Köln", "a\nb"))
         self.assertEqual(E.parse_contacts_csv(b"First Name,Last Name,E-mail Address,Birthday\nAnn,Lee,ann@x.org,0/0/00\n")[0]["name"], "Ann Lee")
 
+    @unittest.skipIf(plat.WIN, "readpst gibt es unter Windows nicht")
     def test_pst(self):
         t = tempfile.mkdtemp(); p = os.path.join(t, "readpst"); open(p, "w").write('#!/bin/sh\nd="$4"\nmkdir -p "$d/Archiv/Unter"\nprintf "From: a@x.de\\nSubject: Alt\\n\\nHallo" > "$d/Archiv/Unter/1.eml"\necho x > "$d/Archiv/2.vcf"\n'); os.chmod(p, 0o755); old = os.environ["PATH"]; os.environ["PATH"] = t + ":" + old
         try:
             r = list(E.pst_messages("x.pst", tempfile.mkdtemp())); self.assertEqual([x[0] for x in r], ["Archiv/Unter"]); self.assertIn(b"Alt", r[0][1])
         finally:
             os.environ["PATH"] = old
+
+    @unittest.skipUnless(plat.WIN or plat.MAC, "nur mit eingebauter Prüfung")
+    def test_systempruefung(self):
+        have = E.dictionaries(); self.assertTrue(have); en = next(x for x in have if x.startswith("en")); p = E.speller(en, ["Zugpost"]); t = "This is a mistkae in Zugpost and house"; self.assertEqual([t[a:a + n] for a, n in p.wrong(t)], ["mistkae"]); self.assertIn("mistake", p.ask("mistkae")); p.close(); self.assertIsNone(p.ask("mistkae"))
+
+    def test_dateinamen(self):
+        old = plat.WIN; plat.WIN = True
+        try:
+            self.assertEqual([plat.file_name(x) for x in ("a:b?.txt", "CON", "nul.txt", "ok. ", "a.txt:x.exe")], ["a_b_.txt", "_CON", "_nul.txt", "ok", "a.txt_x.exe"])
+        finally:
+            plat.WIN = old
+
+    def test_langer_schluessel(self):
+        """Windows speichert lange Zugangsdaten in Teilen."""
+        import types; from zugpost import net
+        d = {}; k = types.SimpleNamespace(set_password=lambda s, u, v: d.__setitem__(u, v), get_password=lambda s, u: d.get(u), delete_password=lambda s, u: d.pop(u)); old, sys.modules["keyring"], w, net.WIN = sys.modules.get("keyring"), k, net.WIN, True
+        try:
+            v = "ä" + "x" * 2500; self.assertTrue(net.secret_set("t", v)); net._memory.clear(); self.assertEqual(net.secret_get("t"), v); self.assertEqual(len(d), 4); net.secret_del("t"); self.assertEqual(d, {})
+        finally:
+            net.WIN = w; sys.modules.pop("keyring"); old and sys.modules.__setitem__("keyring", old)
 
     def test_umstieg(self):
         """Datenbank ohne die neuen Spalten wird ergänzt, Daten bleiben."""
@@ -78,7 +101,7 @@ class Logik(unittest.TestCase):
             s.run(f"ALTER TABLE {t} DROP COLUMN {c}")
         d = s.dir; s.close(); s = Store(d); self.assertEqual(tuple(s.one("SELECT subject,due,remind FROM messages WHERE id=?", i)), ("Bleibt", "", 0)); s.one("SELECT * FROM feeds"); s.one("SELECT dsn FROM outbox")
 
-    @unittest.skipUnless("de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
+    @unittest.skipUnless(not plat.system_spell() and "de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
     def test_rechtschreibung(self):
         p = E.Speller("de_DE,en_US", ["Zugpost"]); t = "Das ist ein Fehlre in Zugpost, schöne Straße and house. USB"; self.assertEqual([t[a:a + n] for a, n in p.wrong(t)], ["Fehlre"]); self.assertIn("Fehler", p.ask("Fehlre")); p.close(); self.assertIsNone(p.ask("Fehlre")); self.assertEqual(E.Speller("gibtesnicht").wrong("abc xyz"), [])
 
@@ -150,7 +173,7 @@ class Fenster(unittest.TestCase):
         s.set("quote_reply", "indent"); self.w.mail.forward_attached(); c = self.w.last_window; self.assertEqual(c.atts[0][0], "Zitat.eml"); self.assertIn(b"Zeile eins", c.atts[0][2]); X.AddressPicker(c).accept(); X.MessageOptions(c).accept()
         s.set("send_now", False); self.w.engine.offline = False; s.insert("outbox", account_id=999, raw=b"", sender="", rcpts="[]", subject="", send_at=0); self.w.engine.outbox(); self.assertEqual(s.one("SELECT status FROM outbox WHERE account_id=999")[0], "wartet"); self.w.engine.force = True; self.w.engine.outbox(); self.assertEqual(s.one("SELECT status FROM outbox WHERE account_id=999")[0], "Fehler"); self.w.engine.offline = True; s.set("send_now", True)
 
-    @unittest.skipUnless("de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
+    @unittest.skipUnless(not plat.system_spell() and "de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
     def test_pruefung_im_fenster(self):
         i = self.put("Z", "Dies hier ist auch falshc"); self.pick(i); self.w.mail.reply("reply"); c = self.w.last_window; cur = c.body.textCursor(); cur.insertText("Das ist flasch und gut"); t = c.body.document().toPlainText(); self.assertEqual([t[a:a + n] for a, n in X.mistakes(c.body, self.w)], ["flasch"]); self.assertTrue(any(f.format.underlineColor().name() == "#d0342c" for f in c.body.document().firstBlock().layout().formats())); d = X.SpellDialog(c); self.assertTrue(d.next()); d.e.setText("falsch"); d.change(); self.assertIn("Das ist falsch und gut", c.body.toPlainText()); self.assertTrue(c.check_spelling(True)); self.w.learn("Zugpostig"); self.assertIsNone(self.w.speller().ask("Zugpostig")); self.assertNotIn("d0342c", c.make()[1].as_string())
 
@@ -198,6 +221,13 @@ class Fenster(unittest.TestCase):
             self.assertIn("Größe", open(t + "/D.txt").read())
         finally:
             ui_mail.QFileDialog.getSaveFileName = old
+
+    def test_zweiter_start(self):
+        from PySide6.QtCore import QCoreApplication; import subprocess; v = A.listen(self.w, self.s.dir); r = subprocess.Popen([sys.executable, "-c", "import sys; from PySide6.QtCore import QCoreApplication; q = QCoreApplication([]); from zugpost.app import call_running; sys.exit(0 if call_running(sys.argv[1], 'mailto:neu@x.de?subject=Hallo') else 1)", str(self.s.dir)], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        e = time.time() + 30
+        while r.poll() is None and time.time() < e:
+            QTest.qWait(50)
+        QTest.qWait(300); self.assertEqual(r.returncode, 0); c = [x for x in self.w.composers if x.to.text() == "neu@x.de"]; self.assertEqual(c[0].subj.text(), "Hallo"); v.close()
 
     def test_archivdialog(self):
         a, b = self.put("alt", days=400), self.put("neu"); d = X.ArchiveDialog(self.w, self.f["inbox"]); self.assertEqual(d.ids(), [a]); d.accept(); self.assertEqual(self.folder(a), "archiveArchive"); self.assertEqual(self.folder(b), "inboxINBOX")

@@ -1,7 +1,9 @@
 """Google-Abgleich gegen den nachgebauten Server."""
 import json, os, random, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ["ZUGPOST_NOWEB"] = "1"; os.environ["TZ"] = "Europe/Berlin"; time.tzset()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ["ZUGPOST_NOWEB"] = "1"
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Europe/Berlin"; time.tzset()
 from datetime import datetime, timedelta
 from PySide6.QtWidgets import QApplication
 from fake_google import Google

@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel,
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, mailutil as mu, pgp, rules, ui_extra as X
+from . import extras, gcal, ical, mailutil as mu, pgp, plat, rules, ui_extra as X
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -514,22 +514,25 @@ class Reader(QWidget):
 
     def open_att(self, a):
         n = a["name"]
-        if n.lower().endswith(self.RISKY) and not ask(self, "Anhang öffnen?", f"„{n}“ kann Programmcode enthalten. Öffne die Datei nur, wenn du sie erwartet hast.", "Trotzdem öffnen", danger=True):
+        if n.lower().endswith(self.RISKY + plat.RISKY) and not ask(self, "Anhang öffnen?", f"„{n}“ kann Programmcode enthalten. Öffne die Datei nur, wenn du sie erwartet hast.", "Trotzdem öffnen", danger=True):
             return
         import tempfile
         d = tempfile.mkdtemp(prefix="zugpost-"); self.p.main.tempdirs.append(d); f = os.path.join(d, n)
-        with open(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as h:
+        with open(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | plat.O_BINARY, 0o600 if plat.WIN else 0o400), "wb") as h:
             h.write(a["data"])
+        plat.mark_foreign(f)
         QDesktopServices.openUrl(QUrl.fromLocalFile(f))
 
     def save_att(self, a):
         f, _ = QFileDialog.getSaveFileName(self, "Anhang speichern", os.path.join(self.s.get("save_dir", os.path.expanduser("~")), a["name"]))
-        if f:
-            self.write(f, a["data"])
+        if f and self.write(f, a["data"]):
+            plat.mark_foreign(f)
 
     def write(self, f, data):
         try:
-            open(f, "wb").write(data); self.s.set("save_dir", os.path.dirname(f))
+            with open(f, "wb") as h:
+                h.write(data)
+            self.s.set("save_dir", os.path.dirname(f)); return True
         except OSError as e:
             tell(self, "Speichern", f"Nicht gespeichert: {e.strerror}", True)
 
@@ -539,7 +542,7 @@ class Reader(QWidget):
             b, x = os.path.splitext(a["name"]); f, n = os.path.join(d, a["name"]), 1
             while os.path.exists(f):
                 f = os.path.join(d, f"{b} ({n}){x}"); n += 1
-            self.write(f, a["data"])
+            self.write(f, a["data"]) and plat.mark_foreign(f)
 
 
 TOOLBAR = ["new", "reply", "replyall", "forward", "archive", "delete", "junk", "read", "flag", "move", "cats", "due", "snooze", "steps", "view", "more"]
@@ -817,7 +820,7 @@ class MailPage(QWidget):
         self.undo_stack.append([(i, f) for i, f in old if self.s.one("SELECT 1 FROM messages WHERE id=? AND deleted=0", i)]); self.changed()
         if self.s.get("after_move", "next") == "next":
             self.go(go)
-        self.main.say(f"{len(ids)} verschoben · Strg+Z macht es rückgängig")
+        self.main.say(f"{len(ids)} verschoben · {keys('Strg+Z')} macht es rückgängig")
 
     def undo(self):
         if self.undo_stack:
@@ -886,7 +889,7 @@ class MailPage(QWidget):
 
     def fill_steps(self, m):
         for q in self.s.get("quicksteps", X.STEPS):
-            m.addAction(q["name"] + (f"\t{q['key'].replace('Ctrl', 'Strg').replace('Shift', 'Umschalt')}" if q.get("key") else ""), lambda q=q: X.run_step(self, q))
+            m.addAction(q["name"] + (f"\t{keys(q['key'].replace('Ctrl', 'Strg').replace('Shift', 'Umschalt'))}" if q.get("key") else ""), lambda q=q: X.run_step(self, q))
         m.addSeparator(); m.addAction("QuickSteps verwalten …", lambda: self.main.settings("QuickSteps"))
 
     def fill_clean(self, m):

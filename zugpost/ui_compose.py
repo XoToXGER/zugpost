@@ -4,7 +4,7 @@ from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, Q
 from PySide6.QtGui import QAction, QColor, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import mailutil as mu, pgp, ui_extra as X
+from . import mailutil as mu, pgp, plat, ui_extra as X
 from .ui_common import *
 
 
@@ -75,7 +75,7 @@ class Compose(QMainWindow):
         self.reply_to, self.headers, self.draft_id, self.atts, self.sent = reply_to, headers, draft_id, [], False; g = self.s.get; self.is_reply, self.opts, self.named = reply, {k: v for k, v in {"Sensitivity": g("def_sensitivity", ""), "dsn": g("def_dsn", False)}.items() if v}, None
         self.setWindowTitle(subject or "Neue Nachricht"); self.resize(860, 680); self.setWindowIcon(app_icon())
         tb = QToolBar(); tb.setMovable(False); self.addToolBar(tb)
-        s = QToolButton(); s.setObjectName("primary"); s.setText("Senden"); s.setIcon(icon("send", "#ffffff")); s.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); s.setToolTip("Senden (Strg+Eingabe)")
+        s = QToolButton(); s.setObjectName("primary"); s.setText("Senden"); s.setIcon(icon("send", "#ffffff")); s.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); s.setToolTip(keys("Senden (Strg+Eingabe)"))
         s.clicked.connect(lambda: self.send()); tb.addWidget(s)
         self.addAction(action(self, "Senden", None, self.send, "Ctrl+Return")) if g("ctrl_enter", True) else s.setToolTip("Senden"); self.addAction(action(self, "Nur Text einfügen", None, lambda: self.body.insertPlainText(QApplication.clipboard().text()), "Ctrl+Shift+V"))
         tb.addAction(action(self, "Später senden", "clock", self.send_later)); tb.addSeparator()
@@ -164,7 +164,7 @@ class Compose(QMainWindow):
 
     def check_spelling(self, quiet=False):
         if not self.main.speller():
-            quiet or tell(self, "Rechtschreibung", "Die Prüfung ist ausgeschaltet." if not self.s.get("spell", True) else "Dafür werden die Pakete hunspell und hunspell-de gebraucht:\nsudo pacman -S hunspell hunspell-de"); return True
+            quiet or tell(self, "Rechtschreibung", "Die Prüfung ist ausgeschaltet." if not self.s.get("spell", True) else plat.hint("spell")); return True
         ok = X.SpellDialog(self).run(); quiet or not ok or self.main.say("Rechtschreibprüfung abgeschlossen"); return ok
 
     def swap_signature(self):

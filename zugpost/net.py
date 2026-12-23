@@ -21,6 +21,9 @@ for d in ("outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", 
     PRESETS[d] = ("outlook.office365.com", 993, "ssl", "smtp-mail.outlook.com", 587, "starttls")
 
 
+from .plat import WIN
+
+
 class AuthError(Exception):
     pass
 
@@ -31,7 +34,8 @@ def secret_get(key):
         return _memory[key]
     try:
         import keyring
-        return keyring.get_password(SERVICE, key)
+        v = keyring.get_password(SERVICE, key); n = re.fullmatch("\x01(\\d+)", v or "")
+        return "".join(keyring.get_password(SERVICE, f"{key}#{i}") for i in range(int(n[1]))) if n else v
     except Exception:
         return None
 
@@ -41,8 +45,12 @@ def secret_set(key, value):
     _memory[key] = value
     try:
         import keyring
-        keyring.set_password(SERVICE, key, value)
-        return keyring.get_password(SERVICE, key) == value
+        if WIN and len(value) > 1000:  # die Windows-Anmeldeinformationen fassen nur kurze Einträge
+            ps = [value[i:i + 1000] for i in range(0, len(value), 1000)]; [keyring.set_password(SERVICE, f"{key}#{i}", p) for i, p in enumerate(ps)]; keyring.set_password(SERVICE, key, f"\x01{len(ps)}")
+        else:
+            keyring.set_password(SERVICE, key, value)
+        old = _memory.pop(key); ok = secret_get(key) == value; _memory[key] = old
+        return ok
     except Exception:
         return False
 
@@ -51,6 +59,7 @@ def secret_del(key):
     _memory.pop(key, None)
     try:
         import keyring
+        n = re.fullmatch("\x01(\\d+)", keyring.get_password(SERVICE, key) or ""); [keyring.delete_password(SERVICE, f"{key}#{i}") for i in range(int(n[1]) if n else 0)]
         keyring.delete_password(SERVICE, key)
     except Exception:
         pass

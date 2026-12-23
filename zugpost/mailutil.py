@@ -2,6 +2,7 @@
 import base64, email, html, mimetypes, re
 from email import policy
 from email.message import EmailMessage
+from .plat import file_name
 from email.utils import formataddr, formatdate, getaddresses, make_msgid, parsedate_to_datetime
 
 POL = policy.default.clone(raise_on_defect=False)
@@ -92,7 +93,7 @@ class Content:
 def safe_name(n):
     n = re.sub(r"[\x00-\x1f/\\]", "_", str(n)).strip().lstrip(".")
     n = re.sub("[\u202a-\u202e\u2066-\u2069]", "", n)
-    return n[-150:] or "Anhang"
+    return file_name(n[-150:]) or "Anhang"
 
 
 def summarize(raw):
@@ -106,7 +107,7 @@ def summarize(raw):
     n, a = frm[0] if frm else ("", "")
     rc = getaddresses([hdr(m, "To"), hdr(m, "Cc")])
     try:
-        d = int(parsedate_to_datetime(hdr(m, "Date")).timestamp())
+        d = max(86400, int(parsedate_to_datetime(hdr(m, "Date")).timestamp()))
     except Exception:
         d = 0
     refs = re.findall(r"<[^<>\s]+>", hdr(m, "References") + " " + hdr(m, "In-Reply-To"))

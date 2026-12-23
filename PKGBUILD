@@ -1,6 +1,6 @@
 # Zugpost für CachyOS und Arch Linux. Installieren mit: makepkg -si
 pkgname=zugpost
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm"
 arch=('any')

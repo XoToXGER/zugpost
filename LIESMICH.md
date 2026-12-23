@@ -1,4 +1,4 @@
-# Zugpost 0.3
+# Zugpost 0.4
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und Arch Linux.
 
@@ -6,8 +6,8 @@ E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS 
 
 ```
 sudo pacman -S --needed base-devel
-tar xf zugpost-0.3.0.tar.gz
-cd zugpost-0.3.0
+tar xf zugpost-0.4.0.tar.gz
+cd zugpost-0.4.0
 makepkg -si
 ```
 

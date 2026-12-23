@@ -1,5 +1,6 @@
 """PGP/MIME über das installierte GnuPG. Passphrasen fragt gpg-agent selbst ab."""
 import re, secrets, shutil, subprocess
+from .plat import QUIET
 from email import message_from_bytes, policy
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
@@ -14,7 +15,7 @@ def available():
 
 
 def gpg(args, data):
-    p = subprocess.run(["gpg", "--batch", "--no-tty", "--status-fd", "2", *args], input=data, capture_output=True, timeout=180)
+    p = subprocess.run(["gpg", "--batch", "--no-tty", "--status-fd", "2", *args], input=data, capture_output=True, timeout=180, **QUIET)
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 

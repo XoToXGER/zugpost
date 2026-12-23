@@ -2,7 +2,7 @@
 import csv, hashlib, html, io, json, os, re, shutil, subprocess, threading, time
 from datetime import date, datetime, timedelta
 from email.utils import format_datetime, parsedate_to_datetime
-from . import mailutil as mu
+from . import mailutil as mu, plat
 
 COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"))
 
@@ -191,7 +191,20 @@ DICTS = ("/usr/share/hunspell", "/usr/share/myspell/dicts", "/usr/share/myspell"
 
 
 def dictionaries():
+    s = plat.system_spell()
+    if s:
+        return sorted(s.languages())
     return sorted({f[:-4] for d in DICTS if os.path.isdir(d) for f in os.listdir(d) if f.endswith(".dic") and os.path.exists(os.path.join(d, f[:-4] + ".aff"))}) if shutil.which("hunspell") else []
+
+
+def usual(have):
+    """Voreinstellung: Deutsch und Englisch, sonst das erste vorhandene Wörterbuch"""
+    out = [next((x for x in (full, short) if x in have), None) or next((x for x in have if x.startswith(short)), None) for full, short in (("de_DE", "de"), ("en_US", "en"))]
+    return [x for x in out if x] or have[:1]
+
+
+def speller(langs, extra=()):
+    s = plat.system_spell(); return SystemSpeller(s, langs, extra) if s else Speller(langs, extra)
 
 
 class Speller:
@@ -231,30 +244,37 @@ class Speller:
         return [(m.start(), m.end() - m.start()) for m in self.WORD.finditer(text) if self.ask(m[0]) is not None]
 
 
+class SystemSpeller(Speller):
+    """Prüfung mit den Wörterbüchern von Windows oder macOS"""
+    def __init__(self, api, langs, extra=()):
+        self.cache, self.extra, self.p, self.langs = {}, {w.lower() for w in extra}, api, langs.split(",")
+
+    def close(self):
+        self.p = None
+
+    def ask(self, w):
+        if not self.p or len(w) < 2 or w.lower() in self.extra or (w.isupper() and len(w) < 6):
+            return None
+        if w not in self.cache:
+            self.cache[w] = None if any(self.p.good(w, l) for l in self.langs) else [x for l in self.langs for x in self.p.suggest(w, l)]
+        return self.cache[w]
+
+
 # --- Töne und Vorlesen ----------------------------------------------------
-SOUNDS = "/usr/share/sounds/freedesktop/stereo/"
-
-
-def play(name):
-    f = SOUNDS + name + ".oga"
-    for c in (["pw-play", f], ["paplay", f], ["canberra-gtk-play", "-i", name]):
-        if shutil.which(c[0]) and (os.path.exists(f) or c[0].startswith("canb")):
-            subprocess.Popen(c, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); return True
-    return False
+play = plat.play
 
 
 class Voice:
     p = None
 
-    @staticmethod
-    def program():
-        return next((x for x in ("espeak-ng", "espeak", "spd-say") if shutil.which(x)), None)
-
     def say(self, text, lang="de"):
-        self.stop(); x = self.program()
+        self.stop(); x = plat.voice_command(lang)
         if not x:
             return False
-        self.p = subprocess.Popen([x, "-l", lang, "-w", "-e"] if x == "spd-say" else [x, "-v", lang, "--stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); p = self.p
+        try:
+            self.p = subprocess.Popen(x, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **plat.QUIET); p = self.p
+        except OSError:
+            return False
 
         def feed():
             try:
@@ -267,7 +287,7 @@ class Voice:
         on = bool(self.p and self.p.poll() is None)
         if on:
             self.p.kill(); self.p.wait()
-            if self.program() == "spd-say":
+            if self.p.args[0] == "spd-say":
                 subprocess.run(["spd-say", "-C"], stderr=subprocess.DEVNULL)
         self.p = None; return on
 
@@ -306,7 +326,7 @@ def parse_contacts_csv(data):
 def pst_messages(path, tmp):
     """Outlook-Datendatei mit readpst entpacken; liefert (Ordnername, Rohdaten)."""
     if not shutil.which("readpst"):
-        raise RuntimeError("Dafür wird das Paket libpst gebraucht: sudo pacman -S libpst")
+        raise RuntimeError(plat.hint("pst"))
     r = subprocess.run(["readpst", "-e", "-q", "-o", tmp, "--", path], capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout or "readpst ist fehlgeschlagen").strip()[:300])

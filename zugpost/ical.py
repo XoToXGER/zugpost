@@ -3,6 +3,7 @@ import json, re, uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from dateutil.rrule import rrulestr
+from .plat import timezone_name
 
 WIN = {"W. Europe Standard Time": "Europe/Berlin", "Central European Standard Time": "Europe/Warsaw", "Central Europe Standard Time": "Europe/Budapest",
        "Romance Standard Time": "Europe/Paris", "GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik", "UTC": "UTC",
@@ -14,7 +15,7 @@ WIN = {"W. Europe Standard Time": "Europe/Berlin", "Central European Standard Ti
 
 def local_tz_name():
     import os
-    for get in (lambda: os.environ["TZ"].lstrip(":"), lambda: os.path.realpath("/etc/localtime").split("zoneinfo/")[1]):
+    for get in (lambda: os.environ["TZ"].lstrip(":"), lambda: os.path.realpath("/etc/localtime").split("zoneinfo/")[1], timezone_name):
         try:
             n = get(); ZoneInfo(n); return n
         except Exception:
