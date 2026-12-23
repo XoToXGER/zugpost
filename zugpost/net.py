@@ -104,24 +104,45 @@ def discover(addr):
 
 
 # --- Microsoft-Anmeldung (Gerätecode) ------------------------------------
-MS = "https://login.microsoftonline.com/common/oauth2/v2.0/"
+MS = "https://login.microsoftonline.com/{}/oauth2/v2.0/"
+PRIVATE = {"live", "outlook", "hotmail", "msn", "passport"}
+_tenant = {}
+
+
+def ms_call(what, user, form):
+    """Firmenkonten im eigenen Verzeichnis anmelden, damit auch nur dort zugelassene Apps gehen; private und unbekannte über „common“."""
+    dom = user.split("@")[-1].lower(); t = _tenant.get(dom) or ("common" if dom.split(".")[0] in PRIVATE or not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", dom) else dom)
+    r = json.loads(http(MS.format(t) + what, form))
+    if t != "common" and re.search(r"AADSTS(90002|900023|50059)", r.get("error_description") or ""):  # Adresse gehört zu keinem Verzeichnis
+        t = "common"; r = json.loads(http(MS.format(t) + what, form))
+    _tenant[dom] = t; return r
+
+
+def ms_text(r, d):
+    """Häufige Absagen von Microsoft verständlich"""
+    x = r.get("error_description") or d; c = re.search(r"AADSTS(\d+)", x); c = c[1] if c else ""
+    return {"65001": "Die App ist in deiner Firma noch nicht freigegeben. Das kann nur die IT („Administratorzustimmung“).", "90094": "Die App ist in deiner Firma noch nicht freigegeben. Das kann nur die IT („Administratorzustimmung“).",
+            "700016": "Diese Client-ID ist im Verzeichnis deiner Firma nicht bekannt. Bitte bei der IT nachfragen.", "50194": "Diese App ist nur für ein einzelnes Verzeichnis zugelassen, und deine Adresse gehört nicht dazu.", "7000218": "In der App-Registrierung sind „öffentliche Clientflüsse“ noch nicht erlaubt.",
+            "53003": "Eine Sicherheitsregel deiner Firma verbietet diese Anmeldung (bedingter Zugriff). Darüber entscheidet die IT.", "50105": "Du bist dieser App in deiner Firma nicht zugewiesen. Das kann nur die IT."}.get(c, "") + (f" (AADSTS{c})" if c in ("65001", "90094", "700016", "50194", "7000218", "53003", "50105") else x.splitlines()[0])
+
+
 MS_SCOPE = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
 
 
-def ms_start(client):
-    r = json.loads(http(MS + "devicecode", {"client_id": client, "scope": MS_SCOPE}))
+def ms_start(client, user=""):
+    r = ms_call("devicecode", user, {"client_id": client, "scope": MS_SCOPE})
     if "device_code" not in r:
-        raise AuthError(r.get("error_description", "Anmeldung nicht möglich").splitlines()[0])
+        raise AuthError(ms_text(r, "Anmeldung nicht möglich"))
     return r
 
 
-def ms_poll(client, dev):
+def ms_poll(client, dev, user=""):
     """None = noch offen, sonst Refresh-Token."""
-    r = json.loads(http(MS + "token", {"client_id": client, "grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": dev}))
+    r = ms_call("token", user, {"client_id": client, "grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": dev})
     if r.get("error") in ("authorization_pending", "slow_down"):
         return None
     if "refresh_token" not in r:
-        raise AuthError(r.get("error_description", "Anmeldung abgelehnt").splitlines()[0])
+        raise AuthError(ms_text(r, "Anmeldung abgelehnt"))
     return r["refresh_token"]
 
 
@@ -142,9 +163,9 @@ def access_token(acc):
         ref = secret_get(f"oauth-{k}")
         if not ref:
             raise AuthError("Bitte bei Microsoft neu anmelden (Einstellungen > Konten).")
-        r = json.loads(http(MS + "token", {"client_id": acc["oauth_client"], "grant_type": "refresh_token", "refresh_token": ref, "scope": MS_SCOPE}))
+        r = ms_call("token", dict(acc).get("smtp_user") or acc["username"], {"client_id": acc["oauth_client"], "grant_type": "refresh_token", "refresh_token": ref, "scope": MS_SCOPE})
         if "access_token" not in r:
-            raise AuthError(r.get("error_description", "Anmeldung abgelaufen").splitlines()[0])
+            raise AuthError(ms_text(r, "Anmeldung abgelaufen"))
         if r.get("refresh_token"):
             secret_set(f"oauth-{k}", r["refresh_token"])
         _tokens[k] = (r["access_token"], time.time() + int(r.get("expires_in", 3600)))

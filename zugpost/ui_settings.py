@@ -34,7 +34,7 @@ class AccountDialog(QDialog):
     def show_auth(self, *_):
         ms = self.auth.currentData() == "microsoft"; self.pw.setEnabled(not ms); p = self.provider(); self.f.setRowVisible(self.client, ms); self.f.setRowVisible(self.auth, ms or p in ("", "other", "microsoft")); self.f.setRowVisible(self.link, p == "google" and not ms)
         self.f.labelForField(self.pw).setText("App-Passwort" if p in ("google", "icloud") else "Passwort"); self.pw.setPlaceholderText("unverändert lassen" if self.acc else "16 Buchstaben von Google" if p == "google" else "")
-        self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Du brauchst einmalig eine eigene Client-ID, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else {"google": "Google Mail erkannt, die Server sind schon eingetragen. Google nimmt hier nicht dein normales Passwort, sondern ein App-Passwort. Dafür muss die Bestätigung in zwei Schritten eingeschaltet sein.", "icloud": "iCloud erkannt, die Server sind schon eingetragen. Apple verlangt ein app-spezifisches Passwort (account.apple.com > Anmeldung und Sicherheit).",
+        self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Bei einem Firmenkonto bekommst du die Client-ID von deiner IT. Privat brauchst du einmalig eine eigene, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else {"google": "Google Mail erkannt, die Server sind schon eingetragen. Google nimmt hier nicht dein normales Passwort, sondern ein App-Passwort. Dafür muss die Bestätigung in zwei Schritten eingeschaltet sein.", "icloud": "iCloud erkannt, die Server sind schon eingetragen. Apple verlangt ein app-spezifisches Passwort (account.apple.com > Anmeldung und Sicherheit).",
                            "gmx": "GMX erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein.", "webde": "WEB.DE erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein."}.get(p, ""))
 
     def fill(self, r, k):
@@ -95,16 +95,16 @@ class AccountDialog(QDialog):
         self.msg.setText("Anmeldung wird vorbereitet …")
 
         def started(r):
-            self.msg.setText(f"Öffne {r['verification_uri']} und gib dort den Code {r['user_code']} ein. Melde dich dabei mit {self.pend['email']} an. Ist im Browser schon ein anderes Microsoft-Konto angemeldet, nimm ein privates Fenster. Zugpost wartet auf die Bestätigung."); self.msg.setTextInteractionFlags(Qt.TextSelectableByMouse); QApplication.clipboard().setText(r["user_code"]); webbrowser.open(r["verification_uri"]); end = time.time() + int(r.get("expires_in", 900)); cl = self.pend["oauth_client"]
+            self.msg.setText(f"Öffne {r['verification_uri']} und gib dort den Code {r['user_code']} ein. Melde dich dabei mit {self.pend['email']} an. Ist im Browser schon ein anderes Microsoft-Konto angemeldet, nimm ein privates Fenster. Zugpost wartet auf die Bestätigung."); self.msg.setTextInteractionFlags(Qt.TextSelectableByMouse); QApplication.clipboard().setText(r["user_code"]); webbrowser.open(r["verification_uri"]); end = time.time() + int(r.get("expires_in", 900)); cl, who = self.pend["oauth_client"], self.pend["username"]
 
             def wait(_):
                 while time.time() < end and not self.closed:
-                    time.sleep(int(r.get("interval", 5)) + 1); t = net.ms_poll(cl, r["device_code"])
+                    time.sleep(int(r.get("interval", 5)) + 1); t = net.ms_poll(cl, r["device_code"], who)
                     if t:
                         return t
                 raise net.AuthError("Die Anmeldung wurde nicht rechtzeitig bestätigt.")
             background(self.s, wait, lambda t: (net._memory.__setitem__(f"oauth-{self.pend['id']}", t), self.check()), self.failed)
-        background(self.s, lambda _: net.ms_start(self.pend["oauth_client"]), started, self.failed)
+        background(self.s, lambda _: net.ms_start(self.pend["oauth_client"], self.pend["username"]), started, self.failed)
     closed = False
 
     def done(self, r):

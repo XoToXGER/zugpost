@@ -87,6 +87,18 @@ Microsoft erlaubt keine Anmeldung per Passwort oder App-Passwort. Ein Programm m
 
 Meldest du mehrere Konten an, nimm für jedes ein privates Browserfenster, sonst wird leicht das falsche verbunden. Die Menüs können bei Microsoft anders heißen. Dieser Weg ist gebaut, aber noch nicht mit einem echten Microsoft-Konto getestet.
 
+#### Firmenkonto bei Microsoft 365: was die IT einrichtet
+
+Du brauchst dafür kein eigenes Azure-Konto. Die IT deiner Firma trägt Zugpost einmal ein und gibt dir die Client-ID:
+
+1. Microsoft Entra > App-Registrierungen > Neue Registrierung, Name „Zugpost“, nur Konten in diesem Organisationsverzeichnis, keine Umleitungsadresse.
+2. Authentifizierung: „Öffentliche Clientflüsse zulassen“ auf Ja (Anmeldung mit Gerätecode).
+3. API-Berechtigungen, delegiert: IMAP.AccessAsUser.All, SMTP.Send, offline_access. Danach Administratorzustimmung erteilen.
+4. IMAP und „Authentifiziertes SMTP“ für dein Postfach einschalten, IMAP auch für das freigegebene Postfach.
+5. Für das freigegebene Postfach dir persönlich „Vollzugriff“ und „Senden als“ geben.
+
+Verbietet eine Regel für bedingten Zugriff den Gerätecode, muss die IT entscheiden, ob sie eine Ausnahme macht. Ein Client-Geheimnis braucht Zugpost nicht, und es sieht nur Postfächer, auf die du selbst Zugriff hast.
+
 ### Freigegebenes Postfach öffnen (Shared Mailbox)
 
 Ein Postfach wie info@ oder support@, das mehrere Personen gemeinsam nutzen. Richte zuerst dein eigenes Konto ein, dann: Datei > Freigegebenes Postfach öffnen, oder Einstellungen > Konten > Freigegebenes Postfach.

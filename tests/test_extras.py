@@ -326,6 +326,20 @@ class Fenster(unittest.TestCase):
         self.assertEqual({r[0] for r in s.all("SELECT name FROM folders WHERE account_id=?", ids["info"])}, {"INBOX", "Sent", "Kunden"}); sync(i); self.assertEqual({r[0] for r in s.all("SELECT name FROM folders WHERE account_id=? AND name LIKE 'Andere%'", i)}, {"Andere", "Andere/infothek"}); self.assertEqual(w.mail.path_for(ids["info"], "Neu/Büro"), "Andere/info/Neu/B&APw-ro")
         m = s.one("SELECT id FROM messages WHERE subject='An info'")[0]; s.delete(m); [sync(x) for x in (ids["info"], i, ids["info"])]; self.assertEqual(len(b.f["Andere/info"]), 0); self.assertEqual(len(b.f["Trash"]), 1); w.engine.offline = True; w.mail.refresh()
 
+    def test_ms_verzeichnis(self):
+        from zugpost import net; log = []; alt = net.http; self.addCleanup(lambda: (setattr(net, "http", alt), net._tenant.clear())); ant = {}
+
+        def http(u, data=None, limit=0):
+            t, w = u.split("/")[3], u.split("/")[-1]; log.append((t, w)); return json.dumps(ant.get(t, {"device_code": "d", "refresh_token": "r", "access_token": "a"})).encode()
+        net.http = http; net._tenant.clear(); net.ms_start("c", "uli@firma.example"); net.ms_poll("c", "d", "uli@firma.example"); net.ms_start("c", "uli@live.de"); net.ms_start("c", ""); self.assertEqual([x[0] for x in log], ["firma.example", "firma.example", "common", "common"]); log.clear()
+        ant["alias.example"] = {"error": "invalid_request", "error_description": "AADSTS90002: Tenant not found"}; net.ms_start("c", "u@alias.example"); net.ms_poll("c", "d", "u@alias.example"); self.assertEqual([x[0] for x in log], ["alias.example", "common", "common"])
+        ant["firma.example"] = {"error": "invalid_grant", "error_description": "AADSTS53003: Blocked by CA\nTrace"}
+        with self.assertRaisesRegex(net.AuthError, "Sicherheitsregel.*AADSTS53003"):
+            net.ms_start("c", "uli@firma.example")
+        ant["firma.example"] = {"error": "x", "error_description": "AADSTS99999: Neu\nTrace"}
+        with self.assertRaisesRegex(net.AuthError, "^AADSTS99999: Neu$"):
+            net.ms_start("c", "uli@firma.example")
+
     def test_freigabe_exchange(self):
         from tests.fake_mail import Box; from zugpost import ui_shared as U; s, w = self.s, self.w; v, i, net = self.gemeinsam("exchange"); o = s.one("SELECT * FROM accounts WHERE id=?", i); v.boxes["info@firma.example"] = Box("INBOX"); v.rights.add(("uli@firma.example", "info@firma.example")); self.assertEqual(net.shared_find(o, "info@firma.example"), ("uli@firma.example\\info", "")); d = U.SharedDialog(w); d.own.setCurrentIndex(d.own.findData(i)); d.mail.setEditText("info@firma.example"); d.accept(); self.assertTrue(warte(lambda: d.result()), d.msg.text())
         for m, t in (("u@live.de", "Private Konten"), ("u@gmail.com", "Google")):
