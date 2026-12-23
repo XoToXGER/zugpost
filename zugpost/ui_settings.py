@@ -128,7 +128,7 @@ class AccountDialog(QDialog):
             if new:
                 i = self.s.insert("accounts", **d)
             else:
-                self.s.update("accounts", i, **d)
+                self.s.update("accounts", i, **d); self.s.run("UPDATE accounts SET imap_host=?,imap_port=?,imap_sec=?,smtp_host=?,smtp_port=?,smtp_sec=?,auth=?,oauth_client=?,smtp_user=? WHERE owner=?", *[d[k] for k in ("imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec", "auth", "oauth_client", "username")], i); self.s.run("UPDATE accounts SET username=? WHERE owner=? AND root!=''", d["username"], i)
             stored = True
             for k in ("pw", "oauth"):
                 v = net._memory.pop(f"{k}-neu", None) if new else net._memory.get(f"{k}-{i}")
@@ -397,13 +397,17 @@ class Settings(QDialog):
                 px = QPixmap(14, 14); px.fill(QColor(c)); i.setIcon(QIcon(px))
 
     def accounts(self, l):
+        from .ui_shared import SharedDialog
         def fill():
-            self.fill(w, [(a["id"], f"{a['name']}  ·  {a['imap_host']}", None) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id")])
+            self.fill(w, [(a["id"], f"{a['name']}  ·  " + (f"freigegeben, über {self.s.one('SELECT name FROM accounts WHERE id=?', a['owner'])[0]}" if a["owner"] else a["imap_host"] or ""), None) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id")])
 
         def edit(new=False):
             a = None if new else self.s.one("SELECT * FROM accounts WHERE id=?", self.cur(w) or 0)
-            if (new or a) and AccountDialog(self.main, a).exec():
+            if (new or a) and (SharedDialog if a and a["owner"] else AccountDialog)(self.main, a).exec():
                 fill(); self.main.mail.refresh(); self.main.engine.sync()
+
+        def shared():
+            self.main.add_shared(); fill()
 
         def up():
             i = self.cur(w); ids = [w.item(k).data(Qt.UserRole) for k in range(w.count())]
@@ -412,9 +416,10 @@ class Settings(QDialog):
 
         def rem():
             i = self.cur(w)
-            if i and ask(self, "Konto entfernen", "Das Konto und die hier gespeicherten Kopien der Nachrichten entfernen? Auf dem Server bleibt alles erhalten. Noch nicht übertragene Änderungen und geplante Nachrichten gehen verloren.", "Entfernen", danger=True):
+            n = i and self.s.one("SELECT COUNT(*) FROM accounts WHERE owner=?", i)[0]
+            if i and ask(self, "Konto entfernen", (f"Damit verschwinden auch {n} freigegebene(s) Postfach/Postfächer, die über dieses Konto geöffnet sind. " if n else "") + "Das Konto und die hier gespeicherten Kopien der Nachrichten entfernen? Auf dem Server bleibt alles erhalten. Noch nicht übertragene Änderungen und geplante Nachrichten gehen verloren.", "Entfernen", danger=True):
                 self.main.engine.remove_account(i); fill(); self.main.mail.select_key(["unified"]); self.main.mail.refresh()
-        w = self.listpage(l, [("Hinzufügen …", lambda: edit(True)), ("Bearbeiten …", edit), ("Nach oben", up), ("Entfernen …", rem)]); w.itemDoubleClicked.connect(lambda _: edit()); fill()
+        w = self.listpage(l, [("Hinzufügen …", lambda: edit(True)), ("Freigegebenes Postfach …", shared), ("Bearbeiten …", edit), ("Nach oben", up), ("Entfernen …", rem)]); w.itemDoubleClicked.connect(lambda _: edit()); fill()
 
     def rules(self, l):
         def fill():

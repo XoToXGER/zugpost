@@ -128,29 +128,35 @@ def ms_poll(client, dev):
 _tokens, _tlock = {}, threading.Lock()
 
 
+def cred(acc):
+    """Konto, dessen Anmeldung gilt: bei freigegebenen Postfächern das eigene."""
+    return dict(acc).get("owner") or acc["id"]
+
+
 def access_token(acc):
+    k = cred(acc)
     with _tlock:
-        t = _tokens.get(acc["id"])
+        t = _tokens.get(k)
         if t and t[1] > time.time() + 120:
             return t[0]
-        ref = secret_get(f"oauth-{acc['id']}")
+        ref = secret_get(f"oauth-{k}")
         if not ref:
             raise AuthError("Bitte bei Microsoft neu anmelden (Einstellungen > Konten).")
         r = json.loads(http(MS + "token", {"client_id": acc["oauth_client"], "grant_type": "refresh_token", "refresh_token": ref, "scope": MS_SCOPE}))
         if "access_token" not in r:
             raise AuthError(r.get("error_description", "Anmeldung abgelaufen").splitlines()[0])
         if r.get("refresh_token"):
-            secret_set(f"oauth-{acc['id']}", r["refresh_token"])
-        _tokens[acc["id"]] = (r["access_token"], time.time() + int(r.get("expires_in", 3600)))
+            secret_set(f"oauth-{k}", r["refresh_token"])
+        _tokens[k] = (r["access_token"], time.time() + int(r.get("expires_in", 3600)))
         return r["access_token"]
 
 
-def xoauth(acc):
-    return f"user={acc['username']}\x01auth=Bearer {access_token(acc)}\x01\x01"
+def xoauth(acc, user=None):
+    return f"user={user or acc['username']}\x01auth=Bearer {access_token(acc)}\x01\x01"
 
 
 def password(acc):
-    p = secret_get(f"pw-{acc['id']}")
+    p = secret_get(f"pw-{cred(acc)}")
     if not p:
         raise AuthError("Kein Passwort hinterlegt.")
     return p
@@ -204,8 +210,9 @@ def imap_connect(acc):
             c.authenticate("XOAUTH2", lambda _: tok.encode())
         else:
             pw = password(acc)
+            u = acc["username"]
             try:
-                c.login(acc["username"], pw)
+                c.login(u if hasattr(c, "_astring") or not re.search(r'[\\"\s]', u) else quote(u), pw)
             except UnicodeEncodeError:
                 c.authenticate("PLAIN", lambda _: f"\0{acc['username']}\0{pw}".encode())
     except imaplib.IMAP4.error as e:
@@ -219,6 +226,83 @@ def ok(res, what="Befehl"):
     if res[0] != "OK":
         raise imaplib.IMAP4.error(f"{what} fehlgeschlagen: {res[1]}")
     return res[1]
+
+
+def listing(c, pat="*"):
+    """Ordnerliste des Servers: [(Pfad, Trenner, Merkmale)]"""
+    out = []
+    for l in ok(c.list('""', quote(pat) if pat != "*" else pat), "Ordnerliste"):
+        if isinstance(l, tuple):
+            m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") ", l[0]); path = l[1].decode("utf-8", "replace")
+        elif l:
+            m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") (.*)$", l)
+            path = m[3].decode("utf-8", "replace") if m else ""
+            if path.startswith('"'):
+                path = re.sub(r"\\(.)", r"\1", path[1:-1])
+        else:
+            continue
+        if m:
+            out.append((path, "" if m[2] == b"NIL" else m[2].decode()[1:-1].replace("\\\\", "\\"), m[1].decode().lower().split()))
+    return out
+
+
+usable = lambda fl: "\\noselect" not in fl and "\\nonexistent" not in fl
+
+
+# --- Freigegebene Postfächer ---------------------------------------------
+def namespaces(c):
+    """Bereiche für Postfächer anderer: [(Präfix, Trenner)] aus RFC 2342 (eigene, fremde, gemeinsame)"""
+    if "NAMESPACE" not in c.capability_set:
+        return []
+    out, depth, group, strs = [], 0, 0, []
+    for t in re.findall(r'\(|\)|NIL|"(?:\\.|[^"\\])*"', b" ".join(x for x in ok(c.namespace(), "Namensräume") if isinstance(x, bytes)).decode("utf-8", "replace")):
+        if t == "(":
+            depth += 1; strs = [] if depth == 2 else strs
+        elif t == ")":
+            if depth == 2 and group and len(strs) and strs[0]:
+                out.append((strs[0], strs[1] if len(strs) > 1 else strs[0][-1]))
+            depth -= 1; group += depth == 0
+        elif t == "NIL":
+            group += depth == 0; depth == 2 and strs.append("")
+        else:
+            strs.append(re.sub(r"\\(.)", r"\1", t[1:-1]))
+    return out
+
+
+def shared_roots(c, acc):
+    """Postfächer, die der Server als Ordner anderer zeigt: {Adresse: Pfad}"""
+    dom = acc["email"].split("@")[-1]; me = {acc["email"].lower(), acc["username"].lower(), acc["email"].split("@")[0].lower()}; out = {}
+    for pre, d in namespaces(c):
+        for path, _, fl in listing(c, pre + "*"):
+            leaf = path[len(pre):].split(d)[0] if d else path[len(pre):]
+            if path.startswith(pre) and leaf and utf7_dec(leaf).lower() not in me:
+                n = utf7_dec(leaf); out.setdefault(n if "@" in n else f"{n}@{dom}", pre + leaf)
+    return out
+
+
+def shared_find(acc, email, login=""):
+    """Zugang zu einem freigegebenen Postfach über das eigene Konto suchen: (Benutzername, Pfad)"""
+    if acc["auth"] == "microsoft":  # Microsoft 365: eigenes Zugriffstoken, Name des Postfachs
+        return email, ""
+    if login:
+        return login, ""
+    c = imap_connect(acc)
+    try:
+        roots = shared_roots(c, acc); exchange = b"Microsoft Exchange" in (c.welcome or b"")
+    finally:
+        try:
+            c.logout()
+        except Exception:
+            pass
+    low = {k.lower(): v for k, v in roots.items()}
+    if email.lower() in low:
+        return acc["username"], low[email.lower()]
+    same = [v for k, v in roots.items() if k.split("@")[0].lower() == email.split("@")[0].lower()]
+    if len(same) == 1:
+        return acc["username"], same[0]
+    if exchange:  # Exchange im eigenen Haus: Anmeldename\Postfachalias
+        return f"{acc['username']}\\{email.split('@')[0]}", ""
+    raise AuthError(f"Der Server zeigt kein für dich freigegebenes Postfach „{email}“." + (" Freigegeben sind: " + ", ".join(sorted(roots)) + "." if roots else " Hat die IT dir das Recht schon gegeben? Falls sie dir einen besonderen Anmeldenamen genannt hat, trage ihn unten ein."))
 
 
 class Syncer:
@@ -248,24 +332,18 @@ class Syncer:
         return self.new_inbox
 
     def folders(self):
-        seen, taken, rows = set(), set(), []
-        for l in ok(self.c.list(), "Ordnerliste"):
-            if isinstance(l, tuple):
-                m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") ", l[0]); path = l[1].decode("utf-8", "replace")
-            elif l:
-                m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") (.*)$", l)
-                path = m[3].decode("utf-8", "replace") if m else ""
-                if path.startswith('"'):
-                    path = re.sub(r"\\(.)", r"\1", path[1:-1])
-            else:
+        seen, taken, rows, root = set(), set(), [], self.acc["root"]
+        others = [r[0] for r in self.s.all("SELECT root FROM accounts WHERE owner=? AND root!=''", self.acc["id"])]; ls = listing(self.c, root + "*" if root else "*")
+        if root:  # freigegebenes Postfach als Ordnerbaum im eigenen Konto: der Baum selbst oder sein INBOX ist der Posteingang
+            ls = [x for x in ls if x[0] == root or (x[1] and x[0].startswith(root + x[1]))]; box = next((x[0] for x in ls if x[0] == root and usable(x[2])), None) or next((x[0] for x in ls if x[0].upper() == (root + x[1] + "INBOX").upper()), None)
+            if not box:
+                raise AuthError("Das freigegebene Postfach ist nicht mehr erreichbar. Vielleicht wurde dir das Recht entzogen.")
+        for path, delim, fl in ls:
+            if any(path == o or (delim and path.startswith(o + delim)) for o in others) or root and path == root != box:
                 continue
-            if not m:
-                continue
-            fl = m[1].decode().lower().split()
-            delim = "" if m[2] == b"NIL" else m[2].decode()[1:-1].replace("\\\\", "\\")
-            name = utf7_dec(path)
-            role = "inbox" if path.upper() == "INBOX" else next((ROLES[x] for x in fl if x in ROLES), "")
-            rows.append([path, name, delim, role, int("\\noselect" not in fl and "\\nonexistent" not in fl)])
+            name = utf7_dec(path if not root else path[len(root) + len(delim):] or "INBOX")
+            role = "inbox" if (path == box if root else path.upper() == "INBOX") else next((ROLES[x] for x in fl if x in ROLES), "")
+            rows.append([path, name, delim, role, int(usable(fl))])
             taken.add(role)
         for r in rows:
             leaf = (r[1].split(r[2])[-1] if r[2] else r[1]).lower()
@@ -287,7 +365,7 @@ class Syncer:
                 for m in self.s.all("SELECT id FROM messages WHERE folder_id=?", f["id"]):
                     self.s.drop_message(m["id"])
                 self.s.run("DELETE FROM folders WHERE id=?", f["id"])
-        for role, name in (("trash", "Trash"), ("sent", "Sent"), ("drafts", "Drafts"), ("archive", "Archive"), ("junk", "Junk")):
+        for role, name in () if self.acc["owner"] else (("trash", "Trash"), ("sent", "Sent"), ("drafts", "Drafts"), ("archive", "Archive"), ("junk", "Junk")):
             if role not in taken and not self.s.folder_by_role(self.acc["id"], role):
                 if self.c.create(quote(name))[0] == "OK":
                     self.c.subscribe(quote(name))
@@ -479,7 +557,7 @@ class Idler(threading.Thread):
                 self.c = imap_connect(self.acc)
                 if "IDLE" not in self.c.capability_set:
                     self.state = "Server kann das nicht"; self.c.logout(); return
-                ok(self.c.select("INBOX", readonly=True), "Posteingang öffnen")
+                ok(self.c.select(quote(dict(self.acc).get("inbox") or "INBOX"), readonly=True), "Posteingang öffnen")
                 if lost:  # in der Zwischenzeit kann etwas angekommen sein
                     self.wake()
                 self.state = "aktiv"; began = time.monotonic(); self.watch()
@@ -568,14 +646,15 @@ def smtp_connect(acc):
     s.ehlo()
     if s.has_extn("auth"):
         try:
+            me = dict(acc).get("smtp_user") or acc["username"]
             if acc["auth"] == "microsoft":
-                tok = xoauth(acc)
+                tok = xoauth(acc, me)
                 s.auth("XOAUTH2", lambda ch=None: tok if ch is None else "", initial_response_ok=True)
             else:
-                s.login(acc["username"], password(acc))
+                s.login(me, password(acc))
         except smtplib.SMTPAuthenticationError as e:
             s.close()
-            raise AuthError(f"Anmeldung am Postausgang abgelehnt ({e.smtp_code}).")
+            raise AuthError(f"Anmeldung am Postausgang abgelehnt ({e.smtp_code})." + (" Für dieses Postfach ist das Senden über SMTP abgeschaltet. Das kann nur die IT einschalten („Authentifiziertes SMTP“)." if b"SmtpClientAuth" in (e.smtp_error or b"") else ""))
     elif sec != "none":
         s.close()
         raise AuthError("Der Postausgangsserver bietet keine Anmeldung an.")
@@ -604,6 +683,8 @@ def friendly(e):
         return "Server nicht gefunden. Ist die Adresse richtig und besteht eine Internetverbindung?"
     if isinstance(e, (TimeoutError, ConnectionError)):
         return "Der Server antwortet nicht."
+    if isinstance(e, smtplib.SMTPResponseException) and re.search(r"(?i)SendAsDenied|permissions? to send as|5\.7\.60", str(e.smtp_error)):
+        return "Der Server erlaubt dir nicht, unter dieser Adresse zu senden. Für ein freigegebenes Postfach brauchst du dort das Recht „Senden als“."
     if isinstance(e, smtplib.SMTPRecipientsRefused):
         return "Empfänger abgelehnt: " + ", ".join(e.recipients)
     return f"{type(e).__name__}: {str(e)[:250]}"

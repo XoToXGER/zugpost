@@ -869,7 +869,7 @@ class MailPage(QWidget):
     def by_account(self, ids, role):
         g = {}
         for i in ids:
-            f = self.s.folder_by_role(self.s.account_of(i)["id"], role); g.setdefault(f["id"] if f else None, []).append(i)
+            a = self.s.account_of(i)["id"]; f = self.s.role_folder(a, role, False) if role == "trash" else self.s.folder_by_role(a, role); g.setdefault(f["id"] if f else None, []).append(i)
         return g
 
     def to_role(self, role):
@@ -880,7 +880,7 @@ class MailPage(QWidget):
                 tell(self, "Ordner fehlt", f"Für dieses Konto gibt es keinen Ordner „{ROLE_NAME[role]}“. Du kannst ihn per Rechtsklick auf das Konto anlegen.")
 
     def delete(self):
-        ids = self.all_ids(); final = [i for i in ids if self.folder_role(self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) == "trash" or not self.s.folder_by_role(self.s.account_of(i)["id"], "trash")]
+        ids = self.all_ids(); final = [i for i in ids if self.folder_role(self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) == "trash" or not self.s.role_folder(self.s.account_of(i)["id"], "trash", False)]
         if final:
             if not self.s.get("confirm_delete", True) or ask(self, "Endgültig löschen", f"{len(final)} Nachricht(en) endgültig löschen? Das lässt sich nicht rückgängig machen.", "Endgültig löschen", danger=True):
                 go = self.next_after()
@@ -1131,7 +1131,8 @@ class MailPage(QWidget):
         from . import net
         if self.s.one("SELECT kind FROM accounts WHERE id=?", aid)[0] == "local":
             return name
-        return net.utf7_enc(name.replace("/", self.s.get(f"delim-{aid}", "/")))
+        d = self.s.get(f"delim-{aid}", "/"); root = self.s.one("SELECT root FROM accounts WHERE id=?", aid)[0]
+        return (root + d if root else "") + net.utf7_enc(name.replace("/", d))
 
     def new_folder(self, aid, parent=None):
         n, ok = QInputDialog.getText(self, "Neuer Ordner", "Name:"); n = n.strip().replace("/", "-")

@@ -4,7 +4,8 @@ from datetime import date, datetime, timedelta
 from email.utils import format_datetime, parsedate_to_datetime
 from . import mailutil as mu, plat
 
-COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"))
+COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"),
+           ("accounts", "owner", "INT DEFAULT 0"), ("accounts", "root", "TEXT DEFAULT ''"), ("accounts", "smtp_user", "TEXT DEFAULT ''"), ("accounts", "behalf", "INT DEFAULT 0"))  # freigegebene Postfächer: Zugang über das Konto „owner“
 
 
 def migrate(store):
@@ -90,7 +91,7 @@ def _autoreply(store, mids, now):
     known = {e.lower() for r in store.all("SELECT emails FROM contacts") for e in json.loads(r[0])} if a.get("contacts") else None
     for i in mids:
         acc = store.account_of(i)
-        if not acc or acc["kind"] != "imap":
+        if not acc or acc["kind"] != "imap" or acc["owner"]:  # nie im Namen eines freigegebenen Postfachs
             continue
         m = wants_reply(store, i, acc, mine)
         if not m or m["sender"] in log or m["date"] < max(a.get("from", 0), a.get("since", 0)) - 60 or (known is not None and m["sender"] not in known):
@@ -114,7 +115,7 @@ def auto_archive(store, now=None):
     if not n or now - store.get("autoarchive_last", 0) < 86400:
         return []
     store.set("autoarchive_last", now); done = []
-    for a in store.all("SELECT id FROM accounts WHERE enabled=1"):
+    for a in store.all("SELECT id FROM accounts WHERE enabled=1 AND owner=0"):
         src, dst = store.folder_by_role(a[0], "inbox"), store.folder_by_role(a[0], "archive")
         if src and dst:
             for i in old_messages(store, [src["id"]], now - n * 30 * 86400):

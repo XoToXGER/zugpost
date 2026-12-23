@@ -199,12 +199,17 @@ class Store:
             self.update("messages", new, categories=m["categories"], date=m["date"]); self.op(new, "append")
             return new
 
+    def role_folder(self, aid, role, local=True):
+        """Ordner des Kontos, bei freigegebenen Postfächern sonst der des eigenen Kontos, zuletzt der lokale."""
+        a = self.one("SELECT owner FROM accounts WHERE id=?", aid); f = self.folder_by_role(aid, role) or (a and a[0] and self.folder_by_role(a[0], role))
+        return f or (self.folder_by_role(self.one("SELECT id FROM accounts WHERE kind='local'")[0], role) if local else None)
+
     def delete(self, mid):
         """In den Papierkorb; dort bereits liegende endgültig löschen."""
         f = self.one("SELECT f.* FROM folders f JOIN messages m ON m.folder_id=f.id WHERE m.id=?", mid)
         if not f:
             return
-        trash = self.folder_by_role(f["account_id"], "trash")
+        trash = self.role_folder(f["account_id"], "trash", False)
         if trash and f["id"] != trash["id"]:
             self.move(mid, trash["id"])
         else:

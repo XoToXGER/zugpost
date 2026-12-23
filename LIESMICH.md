@@ -1,4 +1,4 @@
-# Zugpost 0.7
+# Zugpost 0.8
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.7.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.8.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.7.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.8.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.7.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.8.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -87,6 +87,26 @@ Microsoft erlaubt keine Anmeldung per Passwort oder App-Passwort. Ein Programm m
 
 Meldest du mehrere Konten an, nimm für jedes ein privates Browserfenster, sonst wird leicht das falsche verbunden. Die Menüs können bei Microsoft anders heißen. Dieser Weg ist gebaut, aber noch nicht mit einem echten Microsoft-Konto getestet.
 
+### Freigegebenes Postfach öffnen (Shared Mailbox)
+
+Ein Postfach wie info@ oder support@, das mehrere Personen gemeinsam nutzen. Richte zuerst dein eigenes Konto ein, dann: Datei > Freigegebenes Postfach öffnen, oder Einstellungen > Konten > Freigegebenes Postfach.
+
+| Mailserver | So öffnet Zugpost das Postfach | Voraussetzung |
+| --- | --- | --- |
+| Microsoft 365 | mit deiner Microsoft-Anmeldung | „Vollzugriff“ und „Senden als“, dir persönlich gegeben; IMAP und SMTP für die Postfächer eingeschaltet; die Client-ID ist in der Firma zugelassen |
+| Exchange im eigenen Haus | mit deinem Passwort, Anmeldename\Alias | „Vollzugriff“ und „Senden als“, IMAP eingeschaltet |
+| Dovecot, Cyrus und andere mit IMAP-Freigaben | als Ordner in deinem Konto; „Freigegebene Postfächer suchen“ zeigt alle | Postfach für dich freigegeben |
+
+- Das Postfach steht als eigener Eintrag in der Ordnerliste. Antworten gehen von selbst unter seiner Adresse hinaus, beim Schreiben wählst du es unter „Von“.
+- Lesen, Verschieben und Löschen wirkt für alle, die das Postfach nutzen.
+- Gesendetes landet im Ordner „Gesendet“ des Postfachs. Microsoft 365 legt oft zusätzlich eine Kopie in deinen eigenen Ordner.
+- „Im Auftrag von“ gibt es für Server, auf denen du nicht „Senden als“ darfst. Ob der Server das annimmt, zeigt nur ein Versuch.
+- Abwesenheitsantworten und automatisches Archivieren lassen freigegebene Postfächer aus.
+- Fehlt dem Postfach ein Papierkorb, landet Gelöschtes in deinem eigenen.
+- Nicht möglich: private Konten (outlook.com, live.de), Delegierung bei Google, Kalender des freigegebenen Postfachs.
+
+Geprüft gegen nachgebaute Server, noch nicht mit einem echten Firmen-Postfach.
+
 ### Google Kalender lesen und bearbeiten
 
 Google verlangt dafür eine eigene Anmeldung über den Browser; das App-Passwort gilt nur für E-Mail. Du brauchst einmalig eine eigene Client-Datei von Google. In Zugpost: Kalender > … > Google-Kalender verbinden. Dort sind die Seiten verlinkt.
@@ -127,6 +147,10 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.8
+
+- Freigegebene Postfächer (Shared Mailboxes) öffnen, beantworten und gemeinsam nutzen, Anleitung unter „Konto einrichten“
 
 ## Neu in 0.7: Signatur-Gestalter
 
@@ -188,7 +212,7 @@ Gut zu wissen:
 ## Was fehlt
 
 - Abgleich des Kalenders mit Nextcloud, iCloud oder Outlook und Abgleich von Kontakten. Mit Google Kalender geht es.
-- POP3, S/MIME, LDAP, Seriendruck, freigegebene Postfächer
+- POP3, S/MIME, LDAP, Seriendruck, Kalender freigegebener Postfächer
 - Regeln laufen nur, während Zugpost offen ist, nicht auf dem Server.
 - Microsoft-eigene Dienste wie Teams, Copilot, Exchange-Raumsuche oder Nachrichtenrückruf
 

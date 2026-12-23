@@ -40,12 +40,12 @@ class Engine(QObject):
     # Neue Mails sofort
     def idle(self):
         """Dauerverbindungen passend zu Konten und Einstellungen starten oder beenden."""
-        on = self.s.get("idle", True) and not self.offline and not self.stop.is_set(); want = {a["id"]: dict(a) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1")} if on else {}
+        on = self.s.get("idle", True) and not self.offline and not self.stop.is_set(); want = {a["id"]: dict(a, inbox=f["path"]) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1") if (f := self.s.folder_by_role(a["id"], "inbox"))} if on else {}
         for i, d in list(self.idlers.items()):
             if want.get(i) != d.acc:
                 d.end(); del self.idlers[i]
         for i, a in want.items():
-            if i not in self.idlers and self.s.folder_by_role(i, "inbox"):
+            if i not in self.idlers:
                 d = self.idlers[i] = net.Idler(a, lambda i=i: self.woke.emit(i)); d.start()
 
     def wake(self, i):
@@ -122,6 +122,7 @@ class Engine(QObject):
             self.t_wake.start()
 
     def remove_account(self, i):
+        [self.remove_account(r[0]) for r in self.s.all("SELECT id FROM accounts WHERE owner=?", i)]  # darüber geöffnete Postfächer
         if i in self.idlers:
             self.idlers.pop(i).end()
         if i in self.run:
@@ -147,7 +148,7 @@ class Engine(QObject):
         def done(ref):
             self.sending = False
             if a["save_sent"]:
-                f = self.s.folder_by_role(a["id"], "sent") or self.s.folder_by_role(self.s.one("SELECT id FROM accounts WHERE kind='local'")[0], "sent"); m, _ = self.s.add_message(f["id"], bytes(o["raw"]), seen=1); self.s.op(m, "append")
+                f = self.s.role_folder(a["id"], "sent"); m, _ = self.s.add_message(f["id"], bytes(o["raw"]), seen=1); self.s.op(m, "append")
             if o["reply_to"] and self.s.one("SELECT 1 FROM messages WHERE id=?", o["reply_to"]):
                 self.s.set_flag(o["reply_to"], "answered", True)
             if o["draft_id"] and self.s.one("SELECT 1 FROM messages WHERE id=?", o["draft_id"]):
@@ -158,7 +159,10 @@ class Engine(QObject):
 
         def fail(e):
             self.sending = False; self.s.update("outbox", o["id"], status="Fehler", error=net.friendly(e)); self.changed.emit(); self.failed.emit(a["name"], f"„{o['subject']}“ wurde nicht gesendet und liegt im Postausgang.\n{net.friendly(e)}")
-        self.bg(lambda _: net.send_raw(a, o["sender"], json.loads(o["rcpts"]), bytes(o["raw"]), bool(o["dsn"])), done, fail)
+        raw, who = bytes(o["raw"]), o["sender"]; me = a["behalf"] and self.s.one("SELECT * FROM accounts WHERE id=?", a["owner"])
+        if me:  # im Auftrag: Absender bleibt das Postfach, „Sender“ nennt die Person
+            raw = b"Sender: " + mu.header_address((me["realname"], me["email"])) + b"\r\n" + raw; who = me["email"]
+        self.bg(lambda _: net.send_raw(a, who, json.loads(o["rcpts"]), raw, bool(o["dsn"])), done, fail)
 
     def minute(self):
         w = rules.wake_snoozed(self.s)
@@ -304,6 +308,13 @@ class Main(QMainWindow):
 
     def add_account(self):
         if AccountDialog(self).exec():
+            self.mail.refresh(); self.engine.sync()
+
+    def add_shared(self):
+        from .ui_shared import SharedDialog, owners
+        if not owners(self.store):
+            tell(self, "Freigegebenes Postfach", "Richte zuerst dein eigenes Konto ein. Ein freigegebenes Postfach hat kein eigenes Passwort, Zugpost öffnet es mit deiner Anmeldung."); return
+        if SharedDialog(self).exec():
             self.mail.refresh(); self.engine.sync()
 
     def say(self, t):

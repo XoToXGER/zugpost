@@ -164,6 +164,12 @@ def render_html(content, remote=False, dark=False):
     return f'<html><head>{CSP % ""}<style>{css}</style></head><body>' + "\n".join(lines) + "</body></html>", False
 
 
+def header_address(x):
+    """Adresse als fertige Kopfzeile (Bytes, Umlaute kodiert)"""
+    from email.utils import formataddr
+    return formataddr((re.sub(r"[\r\n]+", " ", x[0] or ""), x[1])).encode("ascii", "ignore")
+
+
 def build(sender, to, cc, bcc, subject, text, html_body=None, attachments=(), importance=0, receipt=False, in_reply_to="", references="", calendar=None, inline=(), extra=None):
     """attachments: [(name, mime, bytes)]; inline: [(cid, mime, bytes, name)]; calendar: (ics_text, method)"""
     m = EmailMessage(policy=policy.SMTP)

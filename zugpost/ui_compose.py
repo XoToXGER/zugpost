@@ -306,7 +306,7 @@ class Compose(QMainWindow):
         a = self.acc()
         if not a or self.sent:
             return
-        f = self.s.folder_by_role(a["id"], "drafts") or self.s.folder_by_role(self.s.one("SELECT id FROM accounts WHERE kind='local'")[0], "drafts")
+        f = self.s.role_folder(a["id"], "drafts")
         old = self.draft_id
         self.draft_id, _ = self.s.add_message(f["id"], self.make(True)[1].as_bytes(), seen=1); self.s.op(self.draft_id, "append")
         if old and self.s.one("SELECT 1 FROM messages WHERE id=?", old):
@@ -401,6 +401,7 @@ def reply_window(main, mid, mode, use=None):
     import html as H
     subj = mu.hdr(m, "Subject")
     if mode in ("draft", "again"):
+        fr = mu.split_addresses(mu.hdr(m, "From")); acc = fr and s.one("SELECT * FROM accounts WHERE kind='imap' AND enabled=1 AND email=? COLLATE NOCASE", fr[0][1]) or acc
         return Compose(main, acc["id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), subj, **split_images(c),
                        draft_id=mid if mode == "draft" else None, body_html=c.html, body_text=c.text, headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References")) if mode == "draft" else ("", ""))
     mine = {a[0].lower() for a in s.all("SELECT email FROM accounts WHERE kind='imap'")}
