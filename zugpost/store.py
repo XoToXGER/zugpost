@@ -273,8 +273,13 @@ class Store:
             self.db.backup(dst); dst.close()
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | plat.O_BINARY, 0o600)
             with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
-                tar.add(snap, "zugpost.db")
-                tar.add(self.dir / "mail", "mail")
+                tar.add(snap, "zugpost.db"); tar.add(self.dir / "mail", "mail", recursive=False)
+                for d in sorted((self.dir / "mail").iterdir()):
+                    for f in [d] + sorted(d.iterdir()):
+                        try:
+                            tar.add(f, f"mail/{d.name}" + (f"/{f.name}" if f != d else ""), recursive=False)
+                        except FileNotFoundError:  # während der Sicherung gelöscht
+                            pass
 
 
 def restore_backup(archive, target):

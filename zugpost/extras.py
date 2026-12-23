@@ -123,6 +123,29 @@ def auto_archive(store, now=None):
     return done
 
 
+# --- Sicherung nach Zeitplan ---------------------------------------------
+def backup_dir(store):
+    return store.get("auto_backup_dir") or str(store.dir) + "-Sicherungen"
+
+
+def scheduled_backup(store, now=None):
+    d = backup_dir(store)
+    if store.get("auto_backup_dir") and not os.path.isdir(d):
+        raise OSError(f"Der Ordner „{d}“ ist nicht erreichbar.")
+    os.makedirs(d, mode=0o700, exist_ok=True); need = sum(f.stat().st_size for f in store.dir.rglob("*") if f.is_file())
+    if shutil.disk_usage(d).free < need + 200_000_000:
+        raise OSError("Auf dem Datenträger ist zu wenig Platz frei.")
+    name = f"Zugpost-Automatik-{now or datetime.now():%Y-%m-%d-%H%M%S}.tar.gz"; tmp = os.path.join(d, name + ".teil")
+    try:
+        store.backup(tmp); os.replace(tmp, os.path.join(d, name))
+    finally:
+        os.path.exists(tmp) and os.remove(tmp)
+    old = sorted(f for f in os.listdir(d) if re.fullmatch(r"Zugpost-Automatik-\d{4}-\d\d-\d\d-\d{6}\.tar\.gz", f))
+    for f in old[:-max(1, store.get("auto_backup_keep", 3))]:
+        os.remove(os.path.join(d, f))
+    return os.path.join(d, name)
+
+
 # --- RSS und Atom ---------------------------------------------------------
 def parse_feed(raw):
     import xml.etree.ElementTree as ET

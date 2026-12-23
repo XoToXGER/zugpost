@@ -3,13 +3,14 @@ import os, re
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QStackedWidget, QTabBar, QTextBrowser, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, gcal, plat, rules, ui_common as U, ui_extra as X
+from . import APP, VERSION, gcal, plat, rules, ui_common as U, ui_extra as X, ui_insert as I
 from .ui_common import *
 from .plat import keys
 from PySide6.QtSvg import QSvgRenderer
 
 # Strichzeichnungen auf 24 x 24; hinter „|“ steht der farbig gezeichnete Teil
 U.P.update({
+    "r_image": "M3 5h18v14H3z|M3 16l5-5 5 5 3-3 5 5M16 9h.1", "r_table": "M3 5h18v14H3z|M3 10h18M3 14.500h18M9 5v14M15 5v14",
     "r_new": "M3 6h12M3 6v12h16v-7M3 7l8 6 3-2|M14 11l6-7 2 2-6 7-3 1z", "r_items": "M3 8h12v11H3zM3 9l6 4 6-4|M18 3v8M14 7h8", "r_ignore": "M4 5h16v10h-9l-4 4v-4H4z|M8 8l8 4M16 8l-8 4", "r_clean": "M14 4l-3 8M7 12h9l2 9H4z|M9 16v5M13 16v5M18 5l1 2 2 1-2 1-1 2-1-2-2-1 2-1z", "r_junk": "M4 6h16v12H4zM4 7l8 6 8-6|M15 14l6 6M21 14l-6 6",
     "r_delete": "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14|M10 11v6M14 11v6", "r_archive": "M3 4h18v5H3zM5 9v11h14V9|M12 11v6M9 14l3 3 3-3", "r_reply": "M4 12h9c4 0 7 2 7 6|M10 6L4 12l6 6", "r_replyall": "M7 12h8c4 0 6 2 6 6|M8 6l-6 6 6 6M13 6l-6 6 6 6", "r_forward": "M20 12h-9c-4 0-7 2-7 6|M14 6l6 6-6 6",
     "r_meeting": "M4 5h16v15H4zM4 10h16M8 3v4M16 3v4|M9 15a2 2 0 1 0 0-.1M6.500 19c0-2 5-2 5 0M15 15h3", "r_attfwd": "M3 6h11v9H3zM3 7l5.500 4L14 7|M20 12l-5 5a2.500 2.500 0 0 1-3.500-3.500l5-5a1.700 1.700 0 0 1 2.500 2.500l-5 5", "r_again": "M4 8h13v10H4zM4 9l6.500 5L17 9|M15 4a6 6 0 0 1 6 6M19 8l2 2 2-2", "r_step": "M5 21l4-8H4l9-10|M13 3L9 11h6L8 21",
@@ -142,7 +143,7 @@ class Ribbon(QWidget):
         return self.s.get("ribbon_folded", False)
 
     def apply(self):
-        self.st.setVisible(not self.folded() or self.peek)
+        self.fold.setIcon(icon("unfold" if self.folded() else "fold")); self.fold._ic = "unfold" if self.folded() else "fold"; self.st.setVisible(not self.folded() or self.peek)
 
     def toggle(self):
         self.peek = False; self.s.set("ribbon_folded", not self.folded()); self.main.ribbon_changed(False)
@@ -223,7 +224,7 @@ def mail_tabs(main):
         for i in range(m.filter.count()):
             a = x.addAction(m.filter.itemText(i), lambda i=i: m.filter.setCurrentIndex(i)); a.setCheckable(True); a.setChecked(i == m.filter.currentIndex())
     st = s.get("quicksteps", X.STEPS)[:5]; steps = [Cmd(q["name"], "r_step", lambda q=q: X.run_step(m, q), key=q.get("key", "").replace("Ctrl", "Strg").replace("Shift", "Umschalt")) for q in st] + [Cmd("Verwalten", "r_settings", lambda: main.settings("QuickSteps"))]
-    muted = lambda: bool(one() and s.one("SELECT 1 FROM messages WHERE thread=? AND muted=1", row()["thread"])); hs = lambda: {x[1] for x in m.model.rows if x[0] == "h"}; C = Cmd
+    muted = lambda: bool(one() and s.one("SELECT 1 FROM messages WHERE muted=1 AND thread=(SELECT thread FROM messages WHERE id=?)", m.current_id())); hs = lambda: {x[1] for x in m.model.rows if x[0] == "h"}; C = Cmd
     return [
         ("Start", [("Neu", [C("Neue\nE-Mail", "r_new", main.compose, big=True, key="Strg+N"), C("Neue\nElemente", "r_items", menu=items, big=True)]),
                    ("Löschen", [C("Ignorieren", "r_ignore", lambda: m.mute(row()["thread"], not muted()), check=muted, when=one), C("Aufräumen", "r_clean", menu=m.fill_clean), C("Junk-E-Mail", "r_junk", menu=junk), C("Löschen", "r_delete", T("delete"), when=sel, big=True, key="Entf"), C("Archivieren", "r_archive", T("archive"), when=sel, big=True, key="Rücktaste")]),
@@ -289,7 +290,8 @@ def compose_tabs(w):
         return dict(go=lambda: w.set_importance(0 if w.importance == v else v), check=lambda: w.importance == v)
     pg = [("Verschlüsselung", [C("Signieren", "r_sign", big=True, **g(w.a_sign)), C("Ver-\nschlüsseln", "r_lock", big=True, **g(w.a_enc))])] if w.has_pgp else []; send = ("Senden", [C("Senden", "r_send", lambda: w.send(), big=True, key="Strg+Eingabe"), C("Später\nsenden", "r_later", w.send_later, big=True)])
     return [("Nachricht", [send, ("Zwischenablage", [C("Einfügen", "r_paste", w.body.paste, big=True, key="Strg+V"), C("Ausschneiden", "r_cut", w.body.cut, key="Strg+X"), C("Kopieren", "r_copy", w.body.copy, key="Strg+C"), C("Nur Text einfügen", "r_plain", w.paste_plain, key="Strg+Umschalt+V")]), ("Namen", [C("Adress-\nbuch", "r_book", lambda: X.AddressPicker(w).exec(), big=True, key="Strg+Umschalt+B")]),
-                           ("Einschließen", [C("Datei\nanfügen", "r_attach", w.pick_files, big=True, key="Strg+Umschalt+A"), C("Signatur", "r_sign", menu=w.fill_signatures, big=True), C("Link", "r_link", w.link, key="Strg+K"), C("Vorlage", "r_template", menu=w.fill_templates)]), ("Markierungen", [C("Wichtigkeit: hoch", "r_high", **imp(1)), C("Wichtigkeit: niedrig", "r_low", **imp(-1))]), ("Dokumentprüfung", [C("Recht-\nschreibung", "r_spell", lambda: w.check_spelling(), big=True, key="F7")])]),
+                           ("Einschließen", [C("Datei\nanfügen", "r_attach", w.pick_files, big=True, key="Strg+Umschalt+A"), C("Signatur", "r_sign", menu=w.fill_signatures, big=True), C("Bild", "r_image", lambda: I.pick_images(w)), C("Tabelle", "r_table", menu=lambda m: I.fill_table(w, m)), C("Link", "r_link", w.link, key="Strg+K")]), ("Markierungen", [C("Wichtigkeit: hoch", "r_high", **imp(1)), C("Wichtigkeit: niedrig", "r_low", **imp(-1))]), ("Dokumentprüfung", [C("Recht-\nschreibung", "r_spell", lambda: w.check_spelling(), big=True, key="F7")])]),
+            ("Einfügen", [("Einschließen", [C("Datei\nanfügen", "r_attach", w.pick_files, big=True), C("Signatur", "r_sign", menu=w.fill_signatures, big=True)]), ("Tabellen", [C("Tabelle", "r_table", menu=lambda m: I.fill_table(w, m), big=True)]), ("Illustrationen", [C("Bilder", "r_image", lambda: I.pick_images(w), big=True)]), ("Links", [C("Link", "r_link", w.link, big=True)]), ("Text", [C("Vorlage", "r_template", menu=w.fill_templates, big=True)])]),
             ("Optionen", [("Felder anzeigen", [C("Bcc", "r_bcc", w.show_bcc, big=True)]), ("Format", [C("Nur Text", "r_plain", big=True, **g(w.a_plain))])] + pg + [("Verlauf", [C("Lese-\nbestätigung", "r_receipt", big=True, **g(w.a_receipt)), C("Übermittlungs-\nbestätigung", "r_done", lambda: w.opts.pop("dsn", None) or w.opts.update(dsn=True), check=lambda: bool(w.opts.get("dsn")), big=True)]), ("Weitere Optionen", [C("Nachrichten-\noptionen", "r_options", lambda: X.MessageOptions(w).exec(), big=True), C("Entwurf speichern", "r_save", lambda: w.save_draft(True), key="Strg+S"), C("Als Vorlage speichern", "r_template", w.save_template)])])]
 
 

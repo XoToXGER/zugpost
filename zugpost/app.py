@@ -8,7 +8,7 @@ from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, plat, rules
 from .store import Store, data_dir, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
-from .ui_compose import Compose, reply_window
+from .ui_compose import Compose, reply_window, split_images
 from .ui_mail import MailPage
 from .ui_misc import NotesPage, PeoplePage, TasksPage
 from .ui_settings import AccountDialog, RuleDialog, Settings
@@ -16,11 +16,11 @@ from .ui_settings import AccountDialog, RuleDialog, Settings
 
 class Engine(QObject):
     """Abgleich, Postausgang, Erinnerungen und Internetkalender."""
-    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool)
+    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int)
 
     def __init__(self, store):
         super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False)
-        self.t_sync = QTimer(self); self.t_sync.timeout.connect(self.sync); self.t_out = QTimer(self, interval=1000); self.t_out.timeout.connect(self.outbox); self.t_min = QTimer(self, interval=20000); self.t_min.timeout.connect(self.minute); self.t_push = QTimer(self, singleShot=True, interval=4000); self.t_push.timeout.connect(lambda: self.sync(False)); self.next_ics = 0; self.t_goog = QTimer(self, interval=120000); self.t_goog.timeout.connect(self.google); self.t_gsoon = QTimer(self, singleShot=True, interval=1500); self.t_gsoon.timeout.connect(self.google); self.grun, self.gagain, self.gstop = set(), False, threading.Event(); self.state, self.force, self.next_feeds = {}, False, 0
+        self.t_sync = QTimer(self); self.t_sync.timeout.connect(self.sync); self.t_out = QTimer(self, interval=1000); self.t_out.timeout.connect(self.outbox); self.t_min = QTimer(self, interval=20000); self.t_min.timeout.connect(self.minute); self.t_push = QTimer(self, singleShot=True, interval=4000); self.t_push.timeout.connect(lambda: self.sync(False)); self.next_ics = 0; self.t_goog = QTimer(self, interval=120000); self.t_goog.timeout.connect(self.google); self.t_gsoon = QTimer(self, singleShot=True, interval=1500); self.t_gsoon.timeout.connect(self.google); self.grun, self.gagain, self.gstop = set(), False, threading.Event(); self.state, self.force, self.next_feeds = {}, False, 0; self.idlers, self.quick, self.saving = {}, set(), False; self.t_wake = QTimer(self, singleShot=True, interval=700); self.t_wake.timeout.connect(self.sync_quick); self.woke.connect(self.wake)
         for r in store.all("SELECT id FROM outbox WHERE status='sendet'"):
             store.update("outbox", r[0], status="Fehler", error="Zugpost wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht schon angekommen ist.")
 
@@ -37,29 +37,49 @@ class Engine(QObject):
         if not self.offline and self.s.one("SELECT 1 FROM ops"):
             self.t_push.start()
 
+    # Neue Mails sofort
+    def idle(self):
+        """Dauerverbindungen passend zu Konten und Einstellungen starten oder beenden."""
+        on = self.s.get("idle", True) and not self.offline and not self.stop.is_set(); want = {a["id"]: dict(a) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1")} if on else {}
+        for i, d in list(self.idlers.items()):
+            if want.get(i) != d.acc:
+                d.end(); del self.idlers[i]
+        for i, a in want.items():
+            if i not in self.idlers and self.s.folder_by_role(i, "inbox"):
+                d = self.idlers[i] = net.Idler(a, lambda i=i: self.woke.emit(i)); d.start()
+
+    def wake(self, i):
+        self.quick.add(i); self.t_wake.isActive() or self.t_wake.start()
+
+    def sync_quick(self):
+        q, self.quick = self.quick, set(); q and self.sync(False, q)
+
     def cancel(self):
         """Laufende Abgleiche abbrechen; schon Übertragenes bleibt."""
         [e.set() for e in self.run.values()]; self.again.clear(); self.gagain = False; self.t_push.stop(); self.gstop.set(); self.gstop = threading.Event(); self.progress.emit("Senden und Empfangen abgebrochen")
 
-    def sync(self, send=True):
+    def sync(self, send=True, quick=None):
+        """quick: nur die Posteingänge dieser Konten"""
         if self.offline or self.stop.is_set():
             return
         self.force = self.force or send is not False
         for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1"):
             i = a["id"]
+            if quick is not None and i not in quick:
+                continue
             if i in self.run:
-                self.again.add(i); continue
+                self.quick.add(i) if quick is not None else self.again.add(i); continue
             ev = self.run[i] = threading.Event()
 
             def work(note, a=a, ev=ev):
-                new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run()
+                new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run(quick is not None)
                 keep = rules.apply(self.s, new); extras.autoreply(self.s, keep); return keep
 
             def note(x):
                 self.progress.emit(x) if x else self.changed.emit()
 
             def done(new, i=i, a=a):
-                self.finish(i); self.state[a["name"]] = f"Zuletzt abgeglichen um {datetime.now():%H:%M}" + (f", {len(new)} neu" if new else ""); self.changed.emit(); self.progress.emit(f"Aktualisiert um {datetime.now():%H:%M}")
+                self.finish(i); self.state[a["name"]] = f"Zuletzt abgeglichen um {datetime.now():%H:%M}" + (f", {len(new)} neu" if new else ""); self.changed.emit(); self.progress.emit(f"Aktualisiert um {datetime.now():%H:%M}"); self.idle()
                 if new:
                     self.arrived.emit(new)
                 self.push_soon()
@@ -98,8 +118,12 @@ class Engine(QObject):
         self.run.pop(i, None)
         if i in self.again:
             self.again.discard(i); self.t_push.start()
+        elif i in self.quick:
+            self.t_wake.start()
 
     def remove_account(self, i):
+        if i in self.idlers:
+            self.idlers.pop(i).end()
         if i in self.run:
             self.run[i].set()
             for t in self.threads:
@@ -156,10 +180,25 @@ class Engine(QObject):
         moved = extras.auto_archive(self.s)
         if moved:
             self.changed.emit(); self.progress.emit(f"{len(moved)} alte Nachricht(en) archiviert"); self.push_soon()
+        self.auto_backup()
         if time.time() > self.next_feeds:
             self.next_feeds = time.time() + 3600; self.feeds()
         if time.time() > self.next_ics:
             self.next_ics = time.time() + 3600; self.fetch_calendars()
+
+    def auto_backup(self, force=False):
+        """Sicherung nach Zeitplan; die ältesten Stände fallen weg."""
+        d = self.s.get("auto_backup", 7)
+        if self.saving or self.stop.is_set() or not (force or (d and time.time() - self.s.get("auto_backup_last", 0) > d * 86400 - 3600 and time.time() - self.s.get("auto_backup_try", 0) > 21600 and self.s.one("SELECT 1 FROM messages UNION SELECT 1 FROM events UNION SELECT 1 FROM contacts"))):
+            return
+        self.saving = True; self.s.set("auto_backup_try", int(time.time())); self.progress.emit("Sicherung läuft …")
+
+        def done(f):
+            self.saving = False; self.s.set("auto_backup_last", int(time.time())); self.s.set("auto_backup_info", ""); self.progress.emit("Sicherung fertig")
+
+        def fail(e):
+            self.saving = False; t = str(e) or type(e).__name__; self.s.set("auto_backup_info", t); self.failed.emit("Automatische Sicherung", f"Fehlgeschlagen: {t}")
+        self.bg(lambda _: extras.scheduled_backup(self.s), done, fail)
 
     def feeds(self, then=None):
         rs = self.s.all("SELECT * FROM feeds") if not self.offline else []
@@ -197,7 +236,7 @@ class Engine(QObject):
             self.bg(work, lambda _: self.calendars.emit(True), lambda e, c=c: (self.s.update("calendars", c["id"], error=net.friendly(e)), self.calendars.emit(True)))
 
     def shutdown(self):
-        self.stop.set(); self.gstop.set(); [e.set() for e in self.run.values()]; [t.stop() for t in (self.t_sync, self.t_out, self.t_min, self.t_push, self.t_goog, self.t_gsoon)]; end = time.time() + 5
+        self.stop.set(); self.idle(); self.t_wake.stop(); self.gstop.set(); [e.set() for e in self.run.values()]; [t.stop() for t in (self.t_sync, self.t_out, self.t_min, self.t_push, self.t_goog, self.t_gsoon)]; end = time.time() + 5
         for t in self.threads:
             t.join(max(0, end - time.time()))
 
@@ -325,13 +364,13 @@ class Main(QMainWindow):
             tell(self, "Vorlesen", plat.hint("voice"))
 
     def set_offline(self, on):
-        self.engine.offline = on; self.store.set("offline", on); self.say("Offline. Änderungen werden später übertragen." if on else "Wieder online"); on or (self.engine.sync(), self.engine.google())
+        self.engine.offline = on; self.store.set("offline", on); self.engine.idle(); self.say("Offline. Änderungen werden später übertragen." if on else "Wieder online"); on or (self.engine.sync(), self.engine.google())
 
     def settings(self, page="Allgemein"):
         Settings(self, page).exec(); self.mail.refresh()
 
     def apply_settings(self):
-        QTimer.singleShot(0, self.build_ribbon); self.sync_ribbon(); self.retheme(); self.mail.apply_prefs(); self.mail.reload(); self.engine.interval(); self.cal.load_cals(); self.cal.refresh(); self.tasks.refresh(); self.people.refresh(); self.side.setVisible(self.store.get("taskbar", False)); self.side.refresh()
+        QTimer.singleShot(0, self.build_ribbon); self.sync_ribbon(); self.retheme(); self.mail.apply_prefs(); self.mail.reload(); self.engine.interval(); self.engine.t_out.isActive() and self.engine.idle(); self.cal.load_cals(); self.cal.refresh(); self.tasks.refresh(); self.people.refresh(); self.side.setVisible(self.store.get("taskbar", False)); self.side.refresh()
 
     def retheme(self):
         f = QApplication.instance().property("base_font"); n = self.store.get("font_size", 0)
@@ -415,7 +454,7 @@ class Main(QMainWindow):
                 out, _, _ = pgp.decrypt(raw, ""); c = mu.Content(mu.parse(out))
             except pgp.PGPError as e:
                 tell(self, "Nachricht zurückgeholt", f"Der Text lässt sich nicht wieder öffnen: {e}", True); return
-        self.opened(Compose(self, o["account_id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), mu.hdr(m, "Subject"), attachments=[(a["name"], a["type"], a["data"]) for a in c.attachments if a["name"] != "signature.asc"], body_html=c.html, body_text=c.text, draft_id=o["draft_id"], reply_to=o["reply_to"], headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References"))))
+        self.opened(Compose(self, o["account_id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), mu.hdr(m, "Subject"), **split_images(c), body_html=c.html, body_text=c.text, draft_id=o["draft_id"], reply_to=o["reply_to"], headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References"))))
         self.mail.build_tree(); self.composers and [setattr(w, "dirty", True) for w in self.composers]
 
     def show_outbox(self):
@@ -497,7 +536,7 @@ class Main(QMainWindow):
             self.busy("Sicherung läuft …", lambda _: self.store.backup(f), lambda _: "Die Sicherung ist fertig.")
 
     def restore(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", os.path.expanduser("~"), "Sicherung (*.tar.gz)")
+        f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", extras.backup_dir(self.store) if os.path.isdir(extras.backup_dir(self.store)) else os.path.expanduser("~"), "Sicherung (*.tar.gz)")
         if f and ask(self, "Sicherung zurückspielen", "Der aktuelle Stand wird ersetzt und Zugpost danach beendet. Der bisherige Ordner bleibt als Kopie erhalten.", "Zurückspielen", danger=True):
             self.engine.shutdown(); self.store.close(); self.lock and self.lock.unlock()  # Windows verschiebt keinen Ordner mit offenen Dateien
             try:

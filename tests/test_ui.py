@@ -42,7 +42,7 @@ def until(f, t=15):
 class T(unittest.TestCase):
     @classmethod
     def setUpClass(c):
-        patch(); c.q = QApplication.instance() or QApplication([]); c.p = subprocess.Popen(["pymap", "--host", "127.0.0.1", "--port", "11144", "--no-tls", "--no-service", "admin", "--no-service", "managesieve", "dict", "--demo-user", "u", "--demo-password", "p"], stdout=-3, stderr=-3); c.smtp = Controller(H(), hostname="127.0.0.1", port=11026); c.smtp.start()
+        patch(); net.Idler.WAITS = (1, 1); c.q = QApplication.instance() or QApplication([]); c.p = subprocess.Popen(["pymap", "--host", "127.0.0.1", "--port", "11144", "--no-tls", "--no-service", "admin", "--no-service", "managesieve", "dict", "--demo-user", "u", "--demo-password", "p"], stdout=-3, stderr=-3); c.smtp = Controller(H(), hostname="127.0.0.1", port=11026); c.smtp.start()
         for _ in range(100):
             try:
                 c.c = imaplib.IMAP4("127.0.0.1", 11144); break
@@ -122,6 +122,23 @@ class T(unittest.TestCase):
     def test_8_autoreply_and_send_only(self):
         s = self.s; H.got.clear(); s.set("autoreply", dict(on=True, text="Bin weg", subject="Abwesend", since=int(time.time()), log={})); self.deliver(mu.build(("Eva", "eva@x.de"), [("", "u@example.org")], [], [], "Frage", "Da?").as_bytes()); self.assertTrue(until(lambda: H.got)); self.assertIn(b"Auto-Submitted: auto-replied", H.got[0].content); self.assertEqual(H.got[0].rcpt_tos, ["eva@x.de"]); self.deliver(mu.build(("Eva", "eva@x.de"), [("", "u@example.org")], [], [], "Noch was", "Da?").as_bytes()); QTest.qWait(2500); self.assertEqual(len(H.got), 1); s.set("autoreply", {}); until(lambda: not self.w.engine.run)
         H.got.clear(); s.set("send_now", False); a = s.one("SELECT * FROM accounts WHERE id=?", self.a); self.w.enqueue(a, mu.build(("Uli", a["email"]), [("", "x@x.de")], [], [], "Wartet", "x"), ["x@x.de"]); QTest.qWait(2500); self.assertEqual(H.got, []); self.w.send_only(); self.assertTrue(until(lambda: H.got)); s.set("send_now", True); st = self.w.engine.state["Test"]; self.assertIn("abgeglichen", st)
+
+    def test_9_idle(self):
+        """Neue Nachricht kommt ohne Abruf an; nach einem Abbruch verbindet sich der Empfang neu."""
+        e = self.w.engine; self.assertTrue(until(lambda: self.a in e.idlers and e.idlers[self.a].state == "aktiv"), {k: (d.state, d.is_alive()) for k, d in e.idlers.items()}); QTest.qWait(300)
+
+        def arrives(subj, t=12):
+            self.c.append("INBOX", None, None, mu.build(("Eva", "eva@x.de"), [("", "u@example.org")], [], [], subj, "Da?").as_bytes()); return until(lambda: self.s.one("SELECT 1 FROM messages WHERE subject=?", subj), t)
+        e.t_sync.stop(); self.assertTrue(arrives("Sofort eins")); self.assertTrue(arrives("Sofort zwei")); d = e.idlers[self.a]
+
+        def cut():
+            old = d.c
+            try:
+                old.sock.shutdown(2)
+            except OSError:  # der Testserver war schneller
+                pass
+            self.assertTrue(until(lambda: d.c is not old and d.state == "aktiv")); QTest.qWait(300)
+        cut(); self.assertTrue(arrives("Sofort drei", 20)); net.Idler.RENEW = 1; cut(); QTest.qWait(3500); self.assertTrue(until(lambda: d.state == "aktiv")); self.assertTrue(arrives("Sofort vier", 20)); net.Idler.RENEW = 540; self.s.set("idle", False); e.idle(); self.assertEqual(e.idlers, {}); self.assertTrue(until(lambda: not d.is_alive(), 5)); self.s.set("idle", True); e.idle(); self.assertTrue(until(lambda: e.idlers[self.a].state == "aktiv")); self.w.set_offline(True); self.assertEqual(e.idlers, {}); self.w.set_offline(False); until(lambda: not e.run)
 
     def test_7_reminder(self):
         n = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=5); i = self.s.insert("events", calendar_id=1, uid="r", summary="Bald", start=n.isoformat(), end=(n + timedelta(hours=1)).isoformat(), tz="Europe/Berlin", reminder=15); got = []; self.w.engine.reminder.disconnect(); self.w.engine.reminder.connect(got.append); self.w.engine.minute(); self.w.engine.minute(); self.assertEqual(len(got), 1); self.s.run("DELETE FROM events WHERE id=?", i)

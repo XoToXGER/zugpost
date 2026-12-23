@@ -101,6 +101,11 @@ class Logik(unittest.TestCase):
         finally:
             net.WIN = w; sys.modules.pop("keyring"); old and sys.modules.__setitem__("keyring", old)
 
+    def test_autosicherung(self):
+        import tarfile; from zugpost.store import restore_backup
+        s, a, f = setup(); i = s.add_message(f["inbox"], mail(BO, [ME], "Sicher", "x").as_bytes())[0]; t0 = datetime(2026, 1, 1, 8); d = E.backup_dir(s); self.assertTrue(d.endswith("-Sicherungen")); fs = [E.scheduled_backup(s, t0 + timedelta(days=7 * k)) for k in range(5)]; open(os.path.join(d, "Eigene.tar.gz"), "w").close()
+        self.assertEqual(sorted(os.listdir(d)), sorted(["Eigene.tar.gz"] + [os.path.basename(x) for x in fs[2:]])); n = tempfile.mkdtemp() + "/neu"; restore_backup(fs[-1], n); z = Store(n); self.assertIn(b"Sicher", z.raw(i)); z.close(); s.set("auto_backup_dir", "/gibt/es/nicht"); self.assertRaises(OSError, E.scheduled_backup, s)
+
     def test_umstieg(self):
         """Datenbank ohne die neuen Spalten wird ergänzt, Daten bleiben."""
         s, a, f = setup(); i = s.add_message(f["inbox"], mail(BO, [ME], "Bleibt", "x").as_bytes())[0]; s.run("DROP TABLE feeds")
@@ -261,6 +266,29 @@ class Fenster(unittest.TestCase):
         while r.poll() is None and time.time() < e:
             QTest.qWait(50)
         QTest.qWait(300); self.assertEqual(r.returncode, 0); c = [x for x in self.w.composers if x.to.text() == "neu@x.de"]; self.assertEqual(c[0].subj.text(), "Hallo"); v.close()
+
+    def bild(self, w=2400, h=1200, fmt="JPG", alpha=False):
+        from PySide6.QtCore import QBuffer, QByteArray; from PySide6.QtGui import QColor, QImage; i = QImage(w, h, QImage.Format_ARGB32 if alpha else QImage.Format_RGB32); i.fill(QColor(200, 80, 40, 120 if alpha else 255)); b = QByteArray(); f = QBuffer(b); f.open(QBuffer.WriteOnly); i.save(f, fmt); return bytes(b)
+
+    def test_bilder(self):
+        s, w = self.s, self.w; w.compose(to="bo@x.de", subject="Foto"); c = w.last_window; c.body.textCursor().insertText("Vorher "); self.assertTrue(c.body.insert_image(self.bild(), "image/jpeg", "Urlaub.jpg")); self.assertFalse(c.body.insert_image(b"kein Bild", "image/png", "x.png")); cid = list(c.body.images)[0]; self.assertEqual(c.body.images[cid][3].width(), 1600)
+        m = c.make()[1]; r = mu.parse(m.as_bytes()); types = [p.get_content_type() for p in r.walk()]; self.assertEqual(types, ["multipart/alternative", "text/plain", "multipart/related", "text/html", "image/jpeg"]); k = mu.Content(r); self.assertEqual(k.visible_attachments(), []); self.assertIn(f"cid:{cid}", k.html); self.assertIn("data:image/jpeg;base64", mu.render_html(k)[0]); self.assertIn("[Bild]", k.text); self.assertIn('width="600"', k.html)
+        c.add_attachment("a.txt", "text/plain", b"x"); k = mu.Content(mu.parse(c.make()[1].as_bytes())); self.assertEqual([a["name"] for a in k.visible_attachments()], ["a.txt"]); c.save_draft(); i = c.draft_id; c.dirty = False; c.close(); d = ui_compose.reply_window(w, i, "draft"); self.assertEqual(list(d.body.images), [cid]); self.assertEqual([x[0] for x in d.atts], ["a.txt"]); self.assertIn(f"cid:{cid}", d.make()[1].as_string().replace("=\r\n", "").replace("=\n", "").replace("=3D", "=")); self.assertFalse(d.body.loadResource(2, __import__("PySide6.QtCore").QtCore.QUrl.fromLocalFile("/etc/hostname")).width())
+        d.a_plain.setChecked(True); k = mu.Content(mu.parse(d.make()[1].as_bytes())); self.assertIsNone(k.html); self.assertEqual(sorted(a["name"] for a in k.visible_attachments()), ["Urlaub.jpg", "a.txt"]); h = d.body.embed(d.body.toHtml()); self.assertIn("data:image/jpeg", h); w.compose(); e = w.last_window; e.use_template(dict(subject="", body=h)); self.assertEqual(len(e.body.used_images(e.body.toHtml())), 1); self.assertNotIn("data:image", e.body.toHtml())
+        from PySide6.QtCore import QMimeData; from PySide6.QtGui import QImage, QTextCursor; q = QMimeData(); q.setImageData(QImage.fromData(self.bild(50, 40, "PNG", True))); w.compose(); g = w.last_window; g.body.insertFromMimeData(q); self.assertEqual([x[0] for x in g.body.images.values()], ["image/png"]); self.assertEqual(g.atts, []); g.show(); self.q.processEvents(); t = g.body.document().toPlainText().index("\ufffc"); z = QTextCursor(g.body.document()); z.setPosition(t); a = g.body.cursorRect(z).center(); p = g.body.image_at(a + QPoint(10, 0)); self.assertIsNotNone(p); from PySide6.QtWidgets import QMenu; n = QMenu(); g.body.image_menu(n, p); [x.trigger() for x in n.actions() if "Anhang" in x.text()]; self.assertEqual(len(g.atts), 1); self.assertEqual(g.body.used_images(g.body.toHtml()), [])
+        for x in (d, e, g):
+            x.dirty = False; x.close()
+
+    def test_tabellen(self):
+        from zugpost import ui_insert as I; from PySide6.QtGui import QKeyEvent; from PySide6.QtWidgets import QMenu; self.w.compose(to="bo@x.de"); c = self.w.last_window; b = c.body; t = b.insert_table(2, 3); tab = lambda k=Qt.Key_Tab: b.keyPressEvent(QKeyEvent(QEvent.KeyPress, k, Qt.NoModifier))
+        for x in ("Name", "Menge", "Preis", "Beet", "2", "9,50"):
+            b.textCursor().insertText(x); tab()
+        self.assertEqual((t.rows(), t.columns()), (3, 3)); b.textCursor().insertText("Erde"); tab(Qt.Key_Backtab); self.assertEqual(t.cellAt(b.textCursor()).row(), 1); b.head_row(t); r = mu.parse(c.make()[1].as_bytes()); k = mu.Content(r); self.assertIn("Name | Menge | Preis\nBeet | 2 | 9,50\nErde | ", k.text.replace("\r", "")); self.assertEqual(k.html.count("<td"), 9); self.assertIn("Gruß", k.text)
+        m = QMenu(); b.table_menu(m); f = lambda n: next(a for a in m.actions() if a.text() == n); f("Spalte rechts einfügen").trigger(); self.assertEqual(t.columns(), 4); f("Zeile darunter einfügen").trigger(); self.assertEqual(t.rows(), 4); f("Zeile löschen").trigger(); self.assertEqual(t.rows(), 3); f("Tabelle löschen").trigger(); self.assertNotIn("Beet", b.toPlainText()); m = QMenu(); I.fill_table(c, m); p = m.actions()[0].defaultWidget(); got = []; p.picked.connect(lambda *x: got.append(x)); QTest.mouseClick(p, Qt.LeftButton, pos=QPoint(6 + 2 * 20 + 5, 28 + 20 + 5)); self.assertEqual(got, [(2, 3)]); c.dirty = False; c.close()
+
+    def test_vorschau(self):
+        from zugpost import ui_insert as I; from PySide6.QtGui import QPainter, QPdfWriter; f = tempfile.mktemp(".pdf"); w = QPdfWriter(f); q = QPainter(w); q.drawText(300, 300, "Seite eins"); w.newPage(); q.drawText(300, 300, "Seite zwei"); q.end(); pdf = open(f, "rb").read(); i = self.put("Anlagen", atts=[("Rechnung.pdf", "application/pdf", pdf), ("Foto.jpg", "image/jpeg", self.bild(800, 600)), ("Liste.csv", "text/csv", "Käse;2\n".encode("cp1252")), ("böse.exe", "application/octet-stream", b"MZ\0"), ("falsch.pdf", "application/pdf", b"%PDF-1.4 kaputt"), ("kein.png", "image/png", b"xx")])
+        self.pick(i); r = self.w.mail.reader; r.show_message(i); A = {a["name"]: a for a in r.c.visible_attachments()}; self.assertEqual({n: I.kind(a) for n, a in A.items()}, {"Rechnung.pdf": "pdf", "Foto.jpg": "image", "Liste.csv": "text", "böse.exe": "", "falsch.pdf": "pdf", "kein.png": "image"}); r.preview(A["Rechnung.pdf"]); p = r.pre; self.assertTrue(p.isVisible()); self.assertFalse(r.view.isVisible()); self.assertEqual(p.doc.pageCount(), 2); [p.zoom(x) for x in (1.25, 1.25, 0)]; self.w.grab(); p.step(1); self.assertIsNotNone(p.pix); [p.zoom(x) for x in (1.25, 0)]; self.w.grab(); p.step(1); self.assertIn("Käse;2", p.txt.toPlainText()); p.step(1); self.assertIn("nicht anzeigen", p.txt.toPlainText()); p.step(1); self.assertIn("nicht anzeigen", p.txt.toPlainText()); p.close_it(); self.assertTrue(r.view.isVisible()); r.preview(A["Foto.jpg"]); r.show_message(i); self.assertFalse(p.isVisible())
 
     def test_archivdialog(self):
         a, b = self.put("alt", days=400), self.put("neu"); d = X.ArchiveDialog(self.w, self.f["inbox"]); self.assertEqual(d.ids(), [a]); d.accept(); self.assertEqual(self.folder(a), "archiveArchive"); self.assertEqual(self.folder(b), "inboxINBOX")

@@ -227,10 +227,12 @@ class Syncer:
         self.stop = stop or threading.Event()
         self.new_inbox = []
 
-    def run(self):
+    def run(self, inbox_only=False):
         self.c = imap_connect(self.acc)
         try:
             self.push()
+            if inbox_only and (f := self.s.folder_by_role(self.acc["id"], "inbox")):
+                self.folder(f); return self.new_inbox
             self.folders()
             order = {"inbox": 0, "sent": 1, "drafts": 2}
             fs = sorted(self.s.all("SELECT * FROM folders WHERE account_id=? AND selectable=1 AND role!='all'", self.acc["id"]), key=lambda f: order.get(f["role"], 5))
@@ -454,6 +456,85 @@ class Syncer:
             for d in self.s.all("SELECT id FROM messages WHERE server_folder=? AND uid=? AND id!=?", fid, uid, m["id"]):
                 self.s.drop_message(d["id"])
         self.s.run("UPDATE messages SET uid=?,server_folder=? WHERE id=?", uid, fid if uid is not None else None, m["id"])
+
+
+class Idler(threading.Thread):
+    """Hält eine Verbindung zum Posteingang offen; der Server meldet Neues sofort (IMAP IDLE, RFC 2177)."""
+    RENEW, WAITS = 540, (10, 30, 60, 120, 300)
+
+    def __init__(self, acc, wake):
+        super().__init__(daemon=True); self.acc, self.wake, self.off, self.c, self.state = acc, wake, threading.Event(), None, "wird verbunden"
+
+    def end(self):
+        self.off.set(); c = self.c
+        try:
+            c and c.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def run(self):
+        fails = 0; lost = False
+        while not self.off.is_set():
+            try:
+                self.c = imap_connect(self.acc)
+                if "IDLE" not in self.c.capability_set:
+                    self.state = "Server kann das nicht"; self.c.logout(); return
+                ok(self.c.select("INBOX", readonly=True), "Posteingang öffnen")
+                if lost:  # in der Zwischenzeit kann etwas angekommen sein
+                    self.wake()
+                self.state = "aktiv"; began = time.monotonic(); self.watch()
+            except Exception as e:
+                if self.off.is_set():
+                    break
+                fails = 0 if self.state == "aktiv" and time.monotonic() - began > 120 else fails + 1; self.state = "unterbrochen: " + (friendly(e) if not type(e) is ConnectionError else str(e))[:120]
+            finally:
+                try:
+                    self.c and self.c.shutdown()
+                except Exception:
+                    pass
+            lost = True; self.off.wait(300 if self.state.startswith("unterbrochen: Anmeldung") else self.WAITS[min(max(0, fails - 1), len(self.WAITS) - 1)])
+
+    def watch(self):
+        """Liest direkt vom Socket: Zeitüberschreitungen sind hier normal und dürfen die Verbindung nicht unbrauchbar machen."""
+        s, buf, n = self.c.sock, b"", 0; s.settimeout(min(60, self.RENEW))
+
+        def line(end):
+            nonlocal buf
+            while b"\r\n" not in buf:
+                if time.time() > end:
+                    return None
+                seen = time.time()
+                try:
+                    d = s.recv(8192)
+                except (socket.timeout, TimeoutError):
+                    if time.time() - seen > 180:  # Rechner hat geschlafen
+                        raise ConnectionError("Verbindung nach dem Ruhezustand erneuern")
+                    continue
+                if not d:
+                    raise ConnectionError("Der Server hat die Verbindung geschlossen.")
+                buf += d
+                if len(buf) > 1_000_000:
+                    raise ConnectionError("Unerwartete Antwort")
+            l, _, buf = buf.partition(b"\r\n"); return l
+        while not self.off.is_set():
+            n += 1; tag = b"ZP%d" % n; s.sendall(tag + b" IDLE\r\n"); end = time.time() + self.RENEW; ready = False
+            while (l := line(end)) is not None:
+                if l.startswith(b"+"):
+                    ready = True
+                elif l.startswith(tag):
+                    raise ConnectionError("Der Server hat das Warten abgelehnt.")
+                elif l.upper().startswith(b"* BYE"):
+                    raise ConnectionError("Der Server hat die Verbindung beendet.")
+                elif re.match(rb"(?i)\* \d+ (EXISTS|EXPUNGE|FETCH)", l):
+                    self.wake()
+            if not ready:
+                raise ConnectionError("Keine Antwort vom Server")
+            s.sendall(b"DONE\r\n"); end = time.time() + 60
+            while (l := line(end)) is not None and not l.startswith(tag):
+                if re.match(rb"(?i)\* \d+ (EXISTS|EXPUNGE|FETCH)", l):
+                    self.wake()
+            if l is None:
+                raise ConnectionError("Keine Antwort vom Server")
 
 
 def folder_command(store, acc, cmd, *paths):

@@ -1,10 +1,10 @@
 import json, mimetypes, os, re, time, uuid
 from datetime import datetime, timedelta
 from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QColor, QFont, QTextCharFormat, QTextCursor, QTextListFormat
+from PySide6.QtGui import QAction, QColor, QImage, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import mailutil as mu, pgp, plat, ui_extra as X, ui_ribbon as R
+from . import mailutil as mu, pgp, plat, ui_extra as X, ui_insert as I, ui_ribbon as R
 from .ui_common import *
 
 
@@ -30,9 +30,9 @@ class AddressEdit(QLineEdit):
         self.setText(head + v + ", " + self.text()[c:].lstrip(" ,"))
 
 
-class Body(QTextEdit):
+class Body(I.ImageText, QTextEdit):
     def __init__(self, win):
-        super().__init__(); self.win = win; self.setAcceptRichText(True)
+        super().__init__(); self.win, self.images = win, {}; self.setAcceptRichText(True)
 
     def canInsertFromMimeData(self, m):
         return m.hasUrls() or m.hasImage() or super().canInsertFromMimeData(m)
@@ -44,15 +44,24 @@ class Body(QTextEdit):
         elif self.win.s.get("paste_plain", False) and m.hasText():
             self.insertPlainText(m.text())
         elif m.hasImage():
-            from PySide6.QtCore import QBuffer, QByteArray
-            b = QByteArray(); f = QBuffer(b); f.open(QBuffer.WriteOnly); m.imageData().save(f, "PNG")
-            self.win.add_attachment(f"Bild-{datetime.now():%H%M%S}.png", "image/png", bytes(b))
+            d, t = I.encode(QImage(m.imageData())); n = f"Bild-{datetime.now():%H%M%S}" + (".png" if t == "image/png" else ".jpg"); self.win.a_plain.isChecked() and self.win.add_attachment(n, t, d) or self.insert_image(d, t, n)
         else:
             super().insertFromMimeData(m)
 
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Tab, Qt.Key_Backtab) and self.step_cell(e.key() == Qt.Key_Backtab):
+            return
+        super().keyPressEvent(e)
+
 
     def contextMenuEvent(self, e):
-        m = self.createStandardContextMenu(e.pos()); c = self.cursorForPosition(e.pos()); c.select(QTextCursor.WordUnderCursor); w = c.selectedText(); sp = self.win.main.speller(); g = sp.ask(w) if sp and w else None
+        m = self.createStandardContextMenu(e.pos()); im = self.image_at(e.pos())
+        if im or self.cursorForPosition(e.pos()).currentTable():
+            first = m.actions()[0] if m.actions() else None; n = QMenu(m); im and self.image_menu(n, im)
+            if not im:
+                self.textCursor().hasSelection() or self.setTextCursor(self.cursorForPosition(e.pos())); x = n.addMenu("Tabelle"); self.table_menu(x); n.addSeparator()
+            self._extra = n; m.insertActions(first, n.actions())
+        c = self.cursorForPosition(e.pos()); c.select(QTextCursor.WordUnderCursor); w = c.selectedText(); sp = self.win.main.speller(); g = sp.ask(w) if sp and w else None
         if g is not None:
             first = m.actions()[0] if m.actions() else None; acts = []
             for t in g[:6]:
@@ -73,7 +82,7 @@ def g_ribbon(s):
 
 
 class Compose(QMainWindow):
-    def __init__(self, main, account=None, to="", cc="", bcc="", subject="", quote=None, attachments=(), reply_to=None, headers=("", ""), draft_id=None, body_html=None, body_text=None, reply=False):
+    def __init__(self, main, account=None, to="", cc="", bcc="", subject="", quote=None, attachments=(), reply_to=None, headers=("", ""), draft_id=None, body_html=None, body_text=None, reply=False, images=()):
         super().__init__()
         self.setAttribute(Qt.WA_DeleteOnClose); self.main, self.s = main, main.store
         self.reply_to, self.headers, self.draft_id, self.atts, self.sent = reply_to, headers, draft_id, [], False; g = self.s.get; self.is_reply, self.opts, self.named = reply, {k: v for k, v in {"Sensitivity": g("def_sensitivity", ""), "dsn": g("def_dsn", False)}.items() if v}, None
@@ -119,16 +128,18 @@ class Compose(QMainWindow):
         f = QFont(self.s.get("compose_font", "")) if self.s.get("compose_font") else self.body.font(); f.setPointSize(self.s.get("compose_size", 11)); self.body.document().setDefaultFont(f)
         for ic, tip, fn, key in (("bold", "Fett", self.bold, "Ctrl+B"), ("italic", "Kursiv", lambda: self.fmt(lambda c, o: c.setFontItalic(not o.fontItalic())), "Ctrl+I"),
                                  ("underline", "Unterstrichen", lambda: self.fmt(lambda c, o: c.setFontUnderline(not o.fontUnderline())), "Ctrl+U"), ("list", "Aufzählung", self.bullets, None),
-                                 ("color", "Schriftfarbe", self.color, None), ("link", "Link einfügen", self.link, "Ctrl+K")):
+                                 ("color", "Schriftfarbe", self.color, None), ("link", "Link einfügen", self.link, "Ctrl+K"), ("image", "Bild einfügen", lambda: I.pick_images(self), None)):
             b = button(ic, tip, fn); fb.addWidget(b)
             if key:
                 b.setShortcut(key)
-        self.fsize = combo([(x, f"{x} pt") for x in (9, 10, 11, 12, 14, 18, 24)], self.s.get("compose_size", 11)); self.fsize.activated.connect(lambda: self.fmt(lambda c, o: c.setFontPointSize(self.fsize.currentData())))
+        tbt = button("table", "Tabelle"); tbt.setPopupMode(QToolButton.InstantPopup); tm = QMenu(tbt); tbt.setMenu(tm); tm.aboutToShow.connect(lambda: (tm.clear(), I.fill_table(self, tm))); fb.addWidget(tbt); self.fsize = combo([(x, f"{x} pt") for x in (9, 10, 11, 12, 14, 18, 24)], self.s.get("compose_size", 11)); self.fsize.activated.connect(lambda: self.fmt(lambda c, o: c.setFontPointSize(self.fsize.currentData())))
         fb.addWidget(self.fsize); fb.addStretch()
         v.addWidget(self.body, 1); self.attrow = QHBoxLayout(); self.attrow.setAlignment(Qt.AlignLeft); v.addLayout(self.attrow); self.setCentralWidget(w)
         self.setAcceptDrops(True)
+        for cid, mime, data, name in images:
+            self.body.keep(data, mime, name, cid=cid)
         if body_html is not None:
-            self.body.setHtml(body_html)
+            self.body.setHtml(self.body.unembed(body_html))
         elif body_text is not None:
             self.body.setPlainText(body_text)
         else:
@@ -257,12 +268,12 @@ class Compose(QMainWindow):
     def use_template(self, t):
         if t["subject"] and not self.subj.text():
             self.subj.setText(t["subject"])
-        self.body.textCursor().insertHtml(t["body"])
+        self.body.textCursor().insertHtml(self.body.unembed(t["body"]))
 
     def save_template(self):
         n, ok = QInputDialog.getText(self, "Vorlage speichern", "Name:", text=self.subj.text())
         if ok and n.strip():
-            self.s.insert("templates", name=n.strip(), subject=self.subj.text(), body=self.body.toHtml())
+            self.s.insert("templates", name=n.strip(), subject=self.subj.text(), body=self.body.embed(self.body.toHtml()))
 
     def enc_toggled(self, on):
         if on:
@@ -271,9 +282,9 @@ class Compose(QMainWindow):
     # Erzeugen, speichern, senden
     def make(self, draft=False):
         a = self.acc()
-        html = None if self.a_plain.isChecked() else clean_html(self.body.toHtml())
+        full = clean_html(self.body.toHtml()); html = None if self.a_plain.isChecked() else full; pics = self.body.used_images(full); atts = self.atts + ([(n, t, d) for _, t, d, n in pics] if html is None else [])
         return a, mu.build((a["realname"], a["email"]), mu.split_addresses(self.to.text()), mu.split_addresses(self.cc.text()), mu.split_addresses(self.bcc.text()), self.subj.text(),
-                           self.body.toPlainText(), html, self.atts, self.importance, self.a_receipt.isChecked(), *self.headers, extra={"Sensitivity": self.opts.get("Sensitivity"), "Reply-To": self.opts.get("Reply-To"), "Expires": self.opts.get("expires") and mu.formatdate(self.opts["expires"], localtime=True)})
+                           I.plain(self.body.document()), html, atts, self.importance, self.a_receipt.isChecked(), *self.headers, inline=pics if html else (), extra={"Sensitivity": self.opts.get("Sensitivity"), "Reply-To": self.opts.get("Reply-To"), "Expires": self.opts.get("expires") and mu.formatdate(self.opts["expires"], localtime=True)})
 
     def empty(self):
         return self.body.toPlainText() == self.baseline and not (self.subj.text() or self.to.text() or self.atts)
@@ -364,13 +375,19 @@ def clean_html(h):
     return f'<html><body style="font-family:sans-serif">{b}</body></html>'
 
 
+def split_images(c):
+    """Anhänge einer eigenen Nachricht in Bilder im Text und echte Anhänge trennen."""
+    pics = [(a["cid"], a["type"], a["data"], a["name"]) for a in c.attachments if a["cid"] and a["type"].startswith("image/") and "cid:" + a["cid"] in (c.html or "")]; ids = {p[0] for p in pics}
+    return dict(images=pics, attachments=[(a["name"], a["type"], a["data"]) for a in c.attachments if a["cid"] not in ids and a["name"] != "signature.asc"])
+
+
 def reply_window(main, mid, mode, use=None):
     """mode: reply | all | forward | draft | again"""
     s = main.store; raw = s.raw(mid); m = mu.parse(raw); c = use or mu.Content(m); r = s.one("SELECT * FROM messages WHERE id=?", mid); acc = s.account_of(mid)
     import html as H
     subj = mu.hdr(m, "Subject")
     if mode in ("draft", "again"):
-        return Compose(main, acc["id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), subj, attachments=[(a["name"], a["type"], a["data"]) for a in c.attachments],
+        return Compose(main, acc["id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), subj, **split_images(c),
                        draft_id=mid if mode == "draft" else None, body_html=c.html, body_text=c.text, headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References")) if mode == "draft" else ("", ""))
     mine = {a[0].lower() for a in s.all("SELECT email FROM accounts WHERE kind='imap'")}
     text = c.text if c.text is not None else mu.html_to_text(c.html or "")

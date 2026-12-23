@@ -165,7 +165,7 @@ def render_html(content, remote=False, dark=False):
 
 
 def build(sender, to, cc, bcc, subject, text, html_body=None, attachments=(), importance=0, receipt=False, in_reply_to="", references="", calendar=None, inline=(), extra=None):
-    """attachments: [(name, mime, bytes)]; calendar: (ics_text, method)"""
+    """attachments: [(name, mime, bytes)]; inline: [(cid, mime, bytes, name)]; calendar: (ics_text, method)"""
     m = EmailMessage(policy=policy.SMTP)
     clean = lambda s: re.sub(r"[\r\n]+", " ", s or "")
     m["From"] = clean(formataddr_u(sender))
@@ -190,6 +190,8 @@ def build(sender, to, cc, bcc, subject, text, html_body=None, attachments=(), im
     m.set_content(text or "", cte="quoted-printable")
     if html_body:
         m.add_alternative(html_body, subtype="html", cte="quoted-printable")
+        for cid, mime, data, name in inline:  # Bilder im Text: multipart/related um den HTML-Teil
+            p = m.get_payload()[-1]; a, _, b = mime.partition("/"); p.add_related(data, maintype=a, subtype=b, cid=f"<{cid}>", filename=name, disposition="inline")
     if calendar:
         m.add_alternative(calendar[0], subtype="calendar", params={"method": calendar[1]}, cte="base64")
     for name, mime, data in attachments:

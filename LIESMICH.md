@@ -1,4 +1,4 @@
-# Zugpost 0.5
+# Zugpost 0.6
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.5.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.6.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.5.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.6.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.5.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.6.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -127,6 +127,14 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.6
+
+- **Neue Nachrichten sofort:** Zugpost hält je Konto eine Verbindung zum Posteingang offen, und der Server meldet Neues direkt (IMAP IDLE). Andere Ordner werden weiter im eingestellten Abstand abgerufen. Den Zustand zeigt Senden/Empfangen > Status, ausschalten geht unter Einstellungen > Allgemein.
+- **Automatische Sicherung:** wöchentlich, die letzten drei Stände bleiben. Zeitplan, Anzahl und Ordner stehen unter Einstellungen > Daten. Voreingestellt ist ein Ordner neben den Zugpost-Daten; gegen einen Festplattenausfall hilft nur ein anderes Laufwerk. Die Sicherungen sind nicht verschlüsselt.
+- **Bilder im Text:** einfügen über das Menüband oder aus der Zwischenablage. Große Bilder werden auf 1600 Pixel verkleinert, Größe und Beschreibung änderst du per Rechtsklick. In voller Größe sendest du ein Bild als Anhang.
+- **Tabellen** beim Schreiben: Größe aufziehen, mit Tab zur nächsten Zelle, Zeilen und Spalten per Rechtsklick.
+- **Vorschau** für PDF, Bilder und Textdateien: Klick auf den Anhang, zurück mit Esc.
 
 ## Neu in 0.5
 

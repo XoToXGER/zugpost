@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel,
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, mailutil as mu, pgp, plat, rules, ui_extra as X
+from . import extras, gcal, ical, mailutil as mu, pgp, plat, rules, ui_extra as X, ui_insert as I
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -334,11 +334,24 @@ class Reader(QWidget):
         self.subj = label("", "h1", True); self.subj.setTextInteractionFlags(Qt.TextSelectableByMouse); h.addWidget(self.subj)
         self.frm, self.to = label(), label("", "dim", True); self.frm.setTextInteractionFlags(Qt.TextSelectableByMouse); self.to.setTextInteractionFlags(Qt.TextSelectableByMouse); h.addWidget(self.frm); h.addWidget(self.to)
         v.addWidget(self.head); self.bars = QVBoxLayout(); v.addLayout(self.bars); self.attw = QWidget(); self.att = QHBoxLayout(self.attw); self.att.setContentsMargins(12, 4, 12, 4); self.att.setAlignment(Qt.AlignLeft); v.addWidget(self.attw)
-        self.view = HtmlView(); v.addWidget(self.view, 1); self.view.link.connect(self.open_link); self.view.hover.connect(lambda u: page.main.statusBar().showMessage(u)); self.clear()
+        self.view = HtmlView(); v.addWidget(self.view, 1); self.pre = None; self.view.link.connect(self.open_link); self.view.hover.connect(lambda u: page.main.statusBar().showMessage(u)); self.clear()
 
     def clear(self, text="Keine Nachricht ausgewählt"):
-        self.mid = None; self.head.hide(); self.attw.hide(); self.reset_bars(); col = QApplication.palette().placeholderText().color().name()
+        self.end_preview(); self.mid = None; self.head.hide(); self.attw.hide(); self.reset_bars(); col = QApplication.palette().placeholderText().color().name()
         self.view.show_html(f'<html><body style="color:{col}"><p align="center"><br><br><br>{text}</p></body></html>', rich=False)
+
+    def preview(self, a):
+        """Anhang an der Stelle der Nachricht anzeigen."""
+        items = [x for x in self.c.visible_attachments() if I.kind(x)]; i = next((n for n, x in enumerate(items) if x["data"] is a["data"] and x["name"] == a["name"]), None)
+        if i is None:
+            return self.open_att(a)
+        if not self.pre:
+            self.pre = I.Preview(self); self.layout().addWidget(self.pre, 1)
+        self.view.hide(); self.pre.show(); self.pre.show_items(items, i); self.pre.setFocus()
+
+    def end_preview(self):
+        if self.pre and not self.pre.isHidden():
+            self.pre.hide(); self.pre.drop(); self.view.show()
 
     def reset_bars(self):
         while self.bars.count():
@@ -354,7 +367,7 @@ class Reader(QWidget):
         r = self.s.one("SELECT * FROM messages WHERE id=?", mid)
         if not r:
             return self.clear()
-        raw = self.s.raw(mid); self.mid, self.m = mid, mu.parse(raw); self.c = c = content or mu.Content(self.m); self.reset_bars(); self.head.show()
+        self.end_preview(); raw = self.s.raw(mid); self.mid, self.m = mid, mu.parse(raw); self.c = c = content or mu.Content(self.m); self.reset_bars(); self.head.show()
         self.subj.setText(r["subject"] or "(kein Betreff)"); self.frm.setText(mu.formataddr_u((r["sender_name"], r["sender"])) + "   ·   " + long_date(r["date"]))
         t = "An: " + mu.hdr(self.m, "To") + ("\nCc: " + mu.hdr(self.m, "Cc") if mu.hdr(self.m, "Cc") else ""); self.to.setText(t if len(t) < 400 else t[:400] + " …"); self.to.setToolTip(t if len(t) >= 400 else "")
         rep = mu.split_addresses(mu.hdr(self.m, "Reply-To"))
@@ -398,12 +411,12 @@ class Reader(QWidget):
             w = self.att.takeAt(0).widget(); w and w.deleteLater()
         vis = c.visible_attachments(); self.attw.setVisible(bool(vis))
         for a in vis[:12]:
-            b = button("attach", a["name"], text=f"{a['name'][:34]}  {size_text(len(a['data']))}"); m = QMenu(b); m.addAction("Öffnen", lambda a=a: self.open_att(a)); m.addAction("Speichern unter …", lambda a=a: self.save_att(a))
+            b = button("attach", a["name"], text=f"{a['name'][:34]}  {size_text(len(a['data']))}"); m = QMenu(b); k = I.kind(a); k and m.addAction("Vorschau", lambda a=a: self.preview(a)); m.addAction("Öffnen", lambda a=a: self.open_att(a)); m.addAction("Speichern unter …", lambda a=a: self.save_att(a))
             if a["type"] == "text/calendar" or a["name"].lower().endswith(".ics"):
                 m.addAction("In den Kalender übernehmen", lambda a=a: self.p.main.cal.import_text(a["data"].decode("utf-8", "replace")))
             if a["name"].lower().endswith(".vcf"):
                 m.addAction("Zu den Kontakten hinzufügen", lambda a=a: self.p.main.people.import_text(a["data"].decode("utf-8", "replace")))
-            b.setMenu(m); b.setPopupMode(QToolButton.InstantPopup); self.att.addWidget(b)
+            b.setMenu(m); b.setPopupMode(QToolButton.MenuButtonPopup if k else QToolButton.InstantPopup); k and (b.clicked.connect(lambda _=0, a=a: self.preview(a)), b.setToolTip("Vorschau: " + a["name"]), b.setIcon(icon({"pdf": "drafts", "image": "image"}.get(k, "note")))); self.att.addWidget(b)
         if len(vis) > 1:
             self.att.addWidget(button("folder", "Alle Anhänge speichern", self.save_all, "Alle speichern"))
 
