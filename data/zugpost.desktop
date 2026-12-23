@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Zugpost
+GenericName=E-Mail und Kalender
+Comment=E-Mail, Kalender, Kontakte, Aufgaben und Notizen
+Exec=zugpost %u
+Icon=zugpost
+Terminal=false
+Categories=Office;Network;Email;Calendar;ContactManagement;
+MimeType=x-scheme-handler/mailto;
+Keywords=Mail;E-Mail;Kalender;Kontakte;IMAP;
+StartupWMClass=zugpost
+StartupNotify=true

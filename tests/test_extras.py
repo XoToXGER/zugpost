@@ -1,0 +1,207 @@
+"""Funktionen aus 0.3.0: Logik und Oberfläche ohne Netz."""
+import json, os, shutil, stat, sys, tempfile, time, traceback, unittest
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1"); os.environ["TZ"] = "Europe/Berlin"; time.tzset()
+from datetime import date, datetime, timedelta
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog
+from zugpost import app as A, extras as E, ical, mailutil as mu, rules, ui_cal, ui_compose, ui_extra as X, ui_mail, ui_misc, ui_settings
+from zugpost.store import Store
+
+errors = []; sys.excepthook = lambda *a: (errors.append(a), traceback.print_exception(*a)); said = []; answer = [True]
+
+
+def patch():
+    for m in (A, ui_cal, ui_compose, X, ui_mail, ui_misc, ui_settings):
+        m.ask = lambda *a, **k: answer[0]; m.tell = lambda p, t, x, bad=False: said.append(x)
+
+
+def mail(frm, to, subj, text, ref="", days=0, extra=None, atts=()):
+    m = mu.build(frm, to, [], [], subj, text, attachments=atts, in_reply_to=ref, extra=extra); del m["Date"]; from email.utils import format_datetime; m["Date"] = format_datetime((datetime.now() - timedelta(days=days)).astimezone()); return m
+
+
+ME, BO = ("Uli", "u@example.org"), ("Bo", "bo@x.de")
+
+
+def setup():
+    s = Store(tempfile.mkdtemp()); a = s.insert("accounts", name="Test", email=ME[1], realname="Uli", kind="imap", signature="Gruß\nUli"); f = {}
+    for n, r in (("INBOX", "inbox"), ("Sent", "sent"), ("Drafts", "drafts"), ("Archive", "archive"), ("Trash", "trash"), ("Junk", "junk"), ("Projekt", ""), ("Projekt/Alt", "")):
+        f[r or n] = s.insert("folders", account_id=a, path=n, name=n, role=r)
+    return s, a, f
+
+
+class Logik(unittest.TestCase):
+    def test_feiertage(self):
+        h = E.holidays(2027, "NW"); self.assertEqual(h[date(2027, 3, 26)], "Karfreitag"); self.assertEqual(h[date(2027, 5, 27)], "Fronleichnam"); self.assertIn(date(2027, 11, 1), h); self.assertNotIn(date(2027, 10, 31), h); self.assertEqual(len(h), 11)
+        self.assertEqual([d for d, n in E.holidays(2026, "SN").items() if "Buß" in n], [date(2026, 11, 18)]); self.assertEqual(E.holidays(2023, "SN")[date(2023, 11, 22)], "Buß- und Bettag"); self.assertEqual({k: len(E.holidays(2027, k)) for k in ("DE", "BE", "BY", "BB", "HH", "SL", "AT")}, dict(DE=9, BE=10, BY=12, BB=12, HH=10, SL=12, AT=13)); self.assertEqual(E.holidays(2027, ""), {})
+
+    def test_aufraeumen(self):
+        s, a, f = setup(); m1 = mail(BO, [ME], "Plan", "Treffen wir uns um drei?\nOder später?", days=3); m2 = mail(ME, [BO], "Re: Plan", "Um vier.\n\nAm 1.1. um 10:00 schrieb Bo:\n> Treffen wir uns um drei?\n> Oder später?", m1["Message-ID"], 2); m3 = mail(BO, [ME], "Re: Plan", "Gut.\n\nAm 2.1. um 10:00 schrieb Uli:\n> Um vier um fünf.", m2["Message-ID"], 1)
+        ids = [s.add_message(f["inbox"], m.as_bytes(), seen=1)[0] for m in (m1, m2, m3)]; self.assertEqual(E.redundant(s, ids), ids[:1]); s.update("messages", ids[0], seen=0); self.assertEqual(E.redundant(s, ids), []); s.set("clean_keep_unread", False); self.assertEqual(E.redundant(s, ids), ids[:1]); s.move(ids[1], f["trash"]); self.assertEqual(E.redundant(s, ids), [])
+        x = mail(BO, [ME], "A", "Siehe Datei", days=2, atts=[("a.txt", "text/plain", b"x")]); y = mail(ME, [BO], "Re: A", "Ok\n\nBo schrieb am 1.1.:\n> Siehe Datei", x["Message-ID"], 1); i = [s.add_message(f["inbox"], m.as_bytes(), seen=1)[0] for m in (x, y)]; self.assertEqual(E.redundant(s, i), [])
+
+    def test_abwesenheit(self):
+        s, a, f = setup(); put = lambda m, r="inbox": s.add_message(f[r], m.as_bytes())[0]; n = int(time.time()); s.set("autoreply", dict(on=True, text="Bin weg", subject="Abwesend", since=n - 1000, log={})); out = lambda: s.all("SELECT * FROM outbox")
+        self.assertEqual(E.autoreply(s, [put(mail(BO, [ME], "Hallo", "x"))]), 1); r = mu.parse(bytes(out()[0]["raw"])); self.assertEqual((r["Auto-Submitted"], r["Subject"], json.loads(out()[0]["rcpts"])), ("auto-replied", "Abwesend: Hallo", ["bo@x.de"])); self.assertEqual(E.autoreply(s, [put(mail(BO, [ME], "Nochmal", "x"))]), 0)
+        no = [mail(("L", "l@x.de"), [ME], "Liste", "x", extra={"List-Id": "<l.x.de>"}), mail(("R", "r@x.de"), [ME], "Auto", "x", extra={"Auto-Submitted": "auto-generated"}), mail(("N", "noreply-7@x.de"), [ME], "N", "x"), mail(("B", "bulk@x.de"), [ME], "B", "x", extra={"Precedence": "bulk"}), mail(("C", "c@x.de"), [("", "alle@x.de")], "nicht direkt", "x"), mail(ME, [ME], "selbst", "x"), mail(("O", "old@x.de"), [ME], "alt", "x", days=2), mail(("M", "MAILER-DAEMON@x.de"), [ME], "Unzustellbar", "x")]
+        self.assertEqual(E.autoreply(s, [put(m) for m in no]), 0); self.assertEqual(E.autoreply(s, [put(mail(("J", "j@x.de"), [ME], "Spam", "x"), "junk")]), 0); s.set("autoreply", dict(s.get("autoreply"), to=n - 5)); self.assertEqual(E.autoreply(s, [put(mail(("Z", "z@x.de"), [ME], "zu spät", "x"))]), 0)
+        s.set("autoreply", dict(s.get("autoreply"), to=0, contacts=True)); z = put(mail(("Z", "z@x.de"), [ME], "Kontakt", "x")); self.assertEqual(E.autoreply(s, [z]), 0); s.insert("contacts", uid="z", name="Z", emails='["Z@x.de"]'); self.assertEqual(E.autoreply(s, [z]), 1); s.set("autoreply", dict(s.get("autoreply"), on=False)); self.assertEqual(E.autoreply(s, [put(mail(("Y", "y@x.de"), [ME], "aus", "x"))]), 0)
+
+    def test_archiv_regeln_kopie(self):
+        s, a, f = setup(); ids = [s.add_message(f["inbox"], mail(BO, [ME], f"M{d}", "x", days=d).as_bytes(), seen=int(d != 300))[0] for d in (1, 200, 300, 400)]; s.set_flag(ids[3], "flagged", True); self.assertEqual(E.auto_archive(s), []); s.set("autoarchive", 3); self.assertEqual(E.auto_archive(s), [ids[1]]); self.assertEqual(E.auto_archive(s), [])
+        s.insert("rules", name="r", match_all=1, conditions=json.dumps([dict(field="important")]), actions=json.dumps([dict(do="copy", value=str(f["Projekt"])), dict(do="alert")])); m = mu.build(BO, [ME], [], [], "Eilig", "x", importance=1); i = s.add_message(f["inbox"], m.as_bytes())[0]; self.assertEqual(rules.apply(s, [i, ids[0]]), [i, ids[0]]); self.assertEqual(s.get("alerts"), [i]); self.assertEqual([r[0] for r in s.all("SELECT subject FROM messages WHERE folder_id=?", f["Projekt"])], ["Eilig"])
+
+    def test_rss(self):
+        s, a, f = setup(); rss = b'<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title><item><title>Eins &amp;amp; Zwei</title><link>https://b.de/1</link><guid>1</guid><pubDate>Tue, 01 Dec 2026 10:00:00 +0100</pubDate><description>&lt;p&gt;Text &lt;script&gt;x()&lt;/script&gt;&lt;/p&gt;</description></item><item><title>Zwei</title><link>javascript:alert(1)</link></item></channel></rss>'
+        t, it = E.parse_feed(rss); self.assertEqual((t, it[0]["title"], len(it)), ("Blog", "Eins & Zwei", 2)); i = s.insert("feeds", name="Blog", url="https://b.de/rss", folder_id=E.local_folder(s, "RSS-Feeds/Blog")); self.assertEqual(len(E.store_feed(s, i, it)), 2); self.assertEqual(E.store_feed(s, i, it), []); r = s.one("SELECT * FROM messages WHERE subject='Eins & Zwei'"); self.assertEqual((r["sender"], datetime.fromtimestamp(r["date"]).day), ("feed@b.de", 1)); h, _ = mu.render_html(mu.Content(mu.parse(s.raw(r["id"])))); self.assertNotIn("<script", h); self.assertNotIn("javascript:", "".join(mu.render_html(mu.Content(mu.parse(s.raw(x[0]))))[0] for x in s.all("SELECT id FROM messages WHERE folder_id=?", s.one("SELECT folder_id FROM feeds")[0])))
+        t, it = E.parse_feed(b'<feed xmlns="http://www.w3.org/2005/Atom"><title>At</title><entry><id>a</id><title>X</title><link rel="self" href="https://n"/><link href="https://j"/><updated>2026-12-01T10:00:00Z</updated><summary>s</summary></entry></feed>'); self.assertEqual((t, it[0]["link"], it[0]["body"]), ("At", "https://j", "s"))
+        for bad in (b"<html><body/></html>", b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>'):
+            self.assertRaises(ValueError, E.parse_feed, bad)
+
+    def test_csv(self):
+        d = "Vorname;Nachname;Firma;E-Mail-Adresse;E-Mail 2: Adresse;Telefon geschäftlich;Mobiltelefon;Fax geschäftlich;Geburtstag;Ort geschäftlich;Notizen\nJörg;Maß;ACME;joerg@x.de;j2@x.de;0123 456;0170 1;0999 999;24.12.1980;Köln;\"a\nb\"\n;;;;;;;;;;\n".encode("cp1252"); c = E.parse_contacts_csv(d); self.assertEqual(len(c), 1); self.assertEqual((c[0]["name"], c[0]["emails"], c[0]["phones"], c[0]["birthday"], c[0]["address"], c[0]["notes"]), ("Jörg Maß", ["joerg@x.de", "j2@x.de"], ["0123 456", "0170 1"], "1980-12-24", "Köln", "a\nb"))
+        self.assertEqual(E.parse_contacts_csv(b"First Name,Last Name,E-mail Address,Birthday\nAnn,Lee,ann@x.org,0/0/00\n")[0]["name"], "Ann Lee")
+
+    def test_pst(self):
+        t = tempfile.mkdtemp(); p = os.path.join(t, "readpst"); open(p, "w").write('#!/bin/sh\nd="$4"\nmkdir -p "$d/Archiv/Unter"\nprintf "From: a@x.de\\nSubject: Alt\\n\\nHallo" > "$d/Archiv/Unter/1.eml"\necho x > "$d/Archiv/2.vcf"\n'); os.chmod(p, 0o755); old = os.environ["PATH"]; os.environ["PATH"] = t + ":" + old
+        try:
+            r = list(E.pst_messages("x.pst", tempfile.mkdtemp())); self.assertEqual([x[0] for x in r], ["Archiv/Unter"]); self.assertIn(b"Alt", r[0][1])
+        finally:
+            os.environ["PATH"] = old
+
+    def test_umstieg(self):
+        """Datenbank ohne die neuen Spalten wird ergänzt, Daten bleiben."""
+        s, a, f = setup(); i = s.add_message(f["inbox"], mail(BO, [ME], "Bleibt", "x").as_bytes())[0]; s.run("DROP TABLE feeds")
+        for t, c, _ in E.COLUMNS:
+            s.run(f"ALTER TABLE {t} DROP COLUMN {c}")
+        d = s.dir; s.close(); s = Store(d); self.assertEqual(tuple(s.one("SELECT subject,due,remind FROM messages WHERE id=?", i)), ("Bleibt", "", 0)); s.one("SELECT * FROM feeds"); s.one("SELECT dsn FROM outbox")
+
+    @unittest.skipUnless("de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
+    def test_rechtschreibung(self):
+        p = E.Speller("de_DE,en_US", ["Zugpost"]); t = "Das ist ein Fehlre in Zugpost, schöne Straße and house. USB"; self.assertEqual([t[a:a + n] for a, n in p.wrong(t)], ["Fehlre"]); self.assertIn("Fehler", p.ask("Fehlre")); p.close(); self.assertIsNone(p.ask("Fehlre")); self.assertEqual(E.Speller("gibtesnicht").wrong("abc xyz"), [])
+
+
+class Fenster(unittest.TestCase):
+    @classmethod
+    def setUpClass(c):
+        patch(); c.q = QApplication.instance() or QApplication([]); c.s, c.a, c.f = setup(); A.apply_theme("light"); c.w = A.Main(c.s); c.w.engine.offline = True; c.w.show()
+
+    @classmethod
+    def tearDownClass(c):
+        c.s.run("DELETE FROM outbox"); [setattr(x, "dirty", False) for x in c.w.composers]; c.w.quit()
+
+    def setUp(self):
+        self.w.go(0); self.w.mail.reader.clear(); answer[0] = True; said.clear(); self.s.run("DELETE FROM outbox"); [self.s.drop_message(r[0]) for r in self.s.all("SELECT id FROM messages")]; self.s.run("DELETE FROM ops")
+        for w in list(self.w.composers):
+            w.dirty = False; w.close()
+
+    def tearDown(self):
+        self.q.processEvents(); self.assertEqual(errors, [])
+
+    def put(self, subj="Hallo", text="Text", folder="inbox", **k):
+        i = self.s.add_message(self.f[folder], mail(k.pop("frm", BO), k.pop("to", [ME]), subj, text, **k).as_bytes(), uid=int(time.time_ns() % 10**9))[0]; self.w.refresh(); return i
+
+    def pick(self, i, folder="inbox"):
+        self.w.mail.select_key(["folder", self.f[folder]]); self.w.mail.go(i); self.assertEqual(self.w.mail.current_id(), i)
+
+    def folder(self, i):
+        return self.s.one("SELECT f.role||f.name FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?", i)[0]
+
+    def test_quickstep(self):
+        i = self.put(); self.pick(i); self.s.set_flag(i, "flagged", True); X.run_step(self.w.mail, X.STEPS[0]); r = self.s.one("SELECT * FROM messages WHERE id=?", i); self.assertEqual((r["seen"], r["flagged"], self.folder(i)), (1, 0, "archiveArchive")); i = self.put("Frage"); self.pick(i); X.run_step(self.w.mail, X.STEPS[1]); c = list(self.w.composers)[0]; self.assertEqual((c.subj.text(), mu.split_addresses(c.to.text())), ("Re: Frage", [BO])); self.assertEqual(self.folder(i), "trashTrash")
+        c.dirty = False; c.close(); i = self.put("Weiter"); self.pick(i); X.run_step(self.w.mail, dict(name="W", key="", acts=[dict(do="category", value="Arbeit"), dict(do="copy", value=self.f["Projekt"]), dict(do="forward", value="chef@x.de")])); self.assertEqual(self.w.last_window.to.text(), "chef@x.de"); self.assertEqual(self.s.one("SELECT categories FROM messages WHERE id=?", i)[0], "Arbeit"); self.assertEqual(self.s.one("SELECT COUNT(*) FROM messages WHERE subject='Weiter'")[0], 2)
+        d = X.StepDialog(self.w, dict(name="A", key="", acts=[dict(do="move", value=self.f["Projekt"])])); d.accept(); self.assertEqual(d.r["acts"], [dict(do="move", value=self.f["Projekt"])])
+
+    def test_nachverfolgung(self):
+        i = self.put(); X.set_due(self.s, [i], date.today().isoformat(), int(time.time()) - 5); got = []; self.w.engine.reminder.connect(got.append); self.w.engine.minute(); self.w.engine.minute(); self.w.engine.reminder.disconnect(got.append); self.assertEqual(len(got), 1); self.assertIn("Hallo", got[0][0][0]); self.assertTrue(self.w.reminders.isVisible()); self.w.reminders.dismiss(); self.assertFalse(self.w.reminders.isVisible())
+        w, a = self.s.search_sql("ist:fällig"); self.assertEqual(len(self.s.all(f"SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE {w}", *a)), 1); self.pick(i); self.w.mail.set_sort(9, False); self.assertEqual(self.w.mail.model.rows[0][1], "Heute"); self.w.mail.set_sort(2, True); self.w.mail.toggle_flag(); self.assertEqual(tuple(self.s.one("SELECT flagged,due FROM messages WHERE id=?", i)), (0, ""))
+        self.s.set("task_remind", True); self.s.set("task_hour", 0); t = self.s.insert("tasks", title="Steuer", due=date.today().isoformat()); got = []; self.w.engine.reminder.connect(got.append); self.w.engine.minute(); self.w.engine.minute(); self.assertEqual(len(got), 1); self.s.run("DELETE FROM tasks WHERE id=?", t); self.s.set("task_remind", False); self.w.reminders.rows.clear(); self.w.reminders.fill()
+
+    def test_gruppen_und_sortierung(self):
+        a, b = self.put("Alt", days=40), self.put("Neu", atts=[("x.bin", "application/octet-stream", b"0" * 200000)]); m = self.w.mail; self.pick(b)
+        for c in range(len(ui_mail.COLS)):
+            for d in (False, True):
+                m.set_sort(c, d); self.assertEqual(m.model.total, 2); [m.model.data(m.model.index(r, k)) for r in range(m.model.rowCount()) for k in range(len(ui_mail.COLS))]
+        m.set_sort(2, True); h = [x[1] for x in m.model.rows if x[0] == "h"]; self.assertEqual(h[0], "Heute"); r = m.list.visualRect(m.model.index(0, 0)); QTest.mouseClick(m.list.viewport(), Qt.LeftButton, pos=r.center()); self.assertEqual([x[0] for x in m.model.rows], ["h", "h", "m"]); self.assertEqual(m.model.rows[0][2], 1); self.s.set("columns", True); self.w.apply_settings(); self.w.grab(); self.s.set("groups", False); self.s.set("columns", False); self.w.apply_settings(); self.assertNotIn("h", [x[0] for x in m.model.rows]); m.reset_view(); self.assertIn("h", [x[0] for x in m.model.rows])
+
+    def test_suche(self):
+        a, b, c = self.put("Rechnung eins", "Betrag"), self.put("Rechnung zwei", folder="Projekt/Alt"), self.put("Rechnung drei", folder="trash"); m = self.w.mail; m.select_key(["folder", self.f["Projekt"]]); n = lambda: sum(x[0] == "m" for x in m.model.rows)
+        m.search_all("rechnung"); self.assertEqual(n(), 2); self.assertTrue(m.scope.isVisible())
+        for k, v in (("folder", 0), ("tree", 1), ("account", 2)):
+            ui_mail.pick(m.scope, k); self.assertEqual(n(), v, k)
+        ui_mail.pick(m.scope, "all"); self.s.set("search_trash", True); m.reload(); self.assertEqual(n(), 3); self.s.set("search_trash", False); m.reload(); m.go(a); m.reader.show_message(a); self.s.set("highlight", True); m.q.setText("betrag"); m.reload(); m.reader.show_message(a); self.assertEqual(len(m.reader.view.marks), 1); m.q.clear(); m.reload()
+        self.put("An mich"); self.put("Verteiler", "Uli soll das machen", to=[("", "x@x.de")]); m.select_key(["folder", self.f["inbox"]])
+        for k, v in (("ich", 2), ("wir", 1)):
+            ui_mail.pick(m.filter, k); m.reload(); self.assertGreaterEqual(n(), v)
+        ui_mail.pick(m.filter, "wir"); self.assertEqual([x[1]["subject"] for x in m.model.rows if x[0] == "m"], ["Verteiler"]); ui_mail.pick(m.filter, "")
+
+    def test_ordner(self):
+        s = self.s; m = self.w.mail; L = s.one("SELECT id FROM accounts WHERE kind='local'")[0]; a = s.insert("folders", account_id=L, path="A", name="A"); b = s.insert("folders", account_id=L, path="A/B", name="A/B"); z = s.insert("folders", account_id=L, path="Z", name="Z"); i = s.add_message(b, mail(BO, [ME], "drin", "x").as_bytes())[0]; g = lambda k: s.one("SELECT * FROM folders WHERE id=?", k)
+        m.copy_folder(g(b), g(z)); self.assertEqual(s.one("SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.name='Z/B' AND subject='drin'")[0], 1); m.move_folder(g(a), g(z)); self.assertEqual((g(a)["name"], g(b)["name"], g(b)["path"]), ("Z/A", "Z/A/B", "Z/A/B")); m.move_folder(g(b), g(z)); self.assertEqual(g(b)["name"], "Z/A/B"); self.assertIn("gibt es schon", said[-1]); X.folder_props(m, g(b)); self.assertIn("Nachrichten: 1", said[-1]); m.trash_all(g(b)); self.assertEqual(self.folder(i), "trashPapierkorb"); from PySide6.QtWidgets import QMenu; q = QMenu(); m.folder_targets(q, g(a), None); self.assertNotIn("Z/A/B", [x.text() for x in q.actions()]); X.empty_trash(self.w); self.assertIsNone(s.one("SELECT 1 FROM messages WHERE id=?", i)); [s.run("DELETE FROM folders WHERE id=?", x) for x in (a, b, z)]; s.run("DELETE FROM folders WHERE name LIKE 'Z/%'")
+
+    def test_schreiben(self):
+        s = self.s; s.set("signatures", {"Kurz": "U."}); s.set("sig_use", {str(self.a): ["n:Kurz", "none"]}); s.set("def_importance", 1); s.set("def_sensitivity", "Private"); s.set("def_dsn", True); self.w.compose(to="bo", subject="Test"); c = self.w.last_window; self.assertIn("U.", c.body.toPlainText()); self.assertNotIn("Gruß", c.body.toPlainText()); s.insert("contacts", uid="b", name="Bo", first="Bo", emails='["bo@x.de"]'); c.opts["Reply-To"] = "chef@x.de"; c.opts["expires"] = int(time.time()) + 9999
+        c.named = "none"; c.swap_signature(); self.assertNotIn("U.", c.body.toPlainText()); c.named = "acc"; c.swap_signature(); self.assertIn("Gruß", c.body.toPlainText()); c.send(); o = s.one("SELECT * FROM outbox"); r = mu.parse(bytes(o["raw"])); self.assertEqual((json.loads(o["rcpts"]), o["dsn"], r["Importance"], r["Sensitivity"], r["Reply-To"]), (["bo@x.de"], 1, "high", "Private", "chef@x.de")); self.assertTrue(r["Expires"]); [s.run("DELETE FROM settings WHERE key=?", k) for k in ("sig_use", "def_importance", "def_sensitivity", "def_dsn")]; s.run("DELETE FROM contacts")
+        i = self.put("Zitat", "Zeile eins\nZeile zwei"); self.pick(i)
+        for st, want in (("prefix", "> Zeile eins"), ("include", "Zeile eins"), ("indent", "Zeile eins"), ("none", None), ("attach", None)):
+            s.set("quote_reply", st); self.w.mail.reply("reply"); c = self.w.last_window; t = c.body.toPlainText(); self.assertIn(want, t) if want else self.assertNotIn("Zeile", t); self.assertEqual(len(c.atts), int(st == "attach")); c.dirty = False; c.close()
+        s.set("quote_reply", "indent"); self.w.mail.forward_attached(); c = self.w.last_window; self.assertEqual(c.atts[0][0], "Zitat.eml"); self.assertIn(b"Zeile eins", c.atts[0][2]); X.AddressPicker(c).accept(); X.MessageOptions(c).accept()
+        s.set("send_now", False); self.w.engine.offline = False; s.insert("outbox", account_id=999, raw=b"", sender="", rcpts="[]", subject="", send_at=0); self.w.engine.outbox(); self.assertEqual(s.one("SELECT status FROM outbox WHERE account_id=999")[0], "wartet"); self.w.engine.force = True; self.w.engine.outbox(); self.assertEqual(s.one("SELECT status FROM outbox WHERE account_id=999")[0], "Fehler"); self.w.engine.offline = True; s.set("send_now", True)
+
+    @unittest.skipUnless("de_DE" in E.dictionaries(), "hunspell mit deutschem Wörterbuch fehlt")
+    def test_pruefung_im_fenster(self):
+        i = self.put("Z", "Dies hier ist auch falshc"); self.pick(i); self.w.mail.reply("reply"); c = self.w.last_window; cur = c.body.textCursor(); cur.insertText("Das ist flasch und gut"); t = c.body.document().toPlainText(); self.assertEqual([t[a:a + n] for a, n in X.mistakes(c.body, self.w)], ["flasch"]); self.assertTrue(any(f.format.underlineColor().name() == "#d0342c" for f in c.body.document().firstBlock().layout().formats())); d = X.SpellDialog(c); self.assertTrue(d.next()); d.e.setText("falsch"); d.change(); self.assertIn("Das ist falsch und gut", c.body.toPlainText()); self.assertTrue(c.check_spelling(True)); self.w.learn("Zugpostig"); self.assertIsNone(self.w.speller().ask("Zugpostig")); self.assertNotIn("d0342c", c.make()[1].as_string())
+
+    def test_kalender(self):
+        s, c = self.s, self.w.cal; self.w.go(1); s.set("holidays", "BY"); s.set("second_tz", "America/New_York"); s.set("second_tz_label", "NY"); s.set("third_tz", "Asia/Tokyo"); n = datetime.now().replace(minute=0, second=0, microsecond=0); k = s.insert("calendars", name="Zwei", color="#aa0000")
+        for cal, h in ((1, 9), (1, 9), (k, 22)):
+            s.insert("events", calendar_id=cal, uid=f"p{cal}{h}{time.time_ns()}", summary="Plan", start=n.replace(hour=h).isoformat(), end=n.replace(hour=h + 1).isoformat(), tz="Europe/Berlin", reminder=15)
+        for v, _ in ui_cal.VIEWS:
+            c.set_view(v); self.w.grab()
+        c.goto(date.today()); c.set_view("plan"); self.w.grab(); self.assertEqual(len(c.plan.hit), 3); self.assertGreaterEqual(c.plan.hours()[1], 23); c.goto(date(2027, 1, 6)); self.assertEqual([o.e["summary"] for o in c.occ], ["Heilige Drei Könige"]); self.assertTrue(c.readonly(c.occ[0])); s.set("end_early_short", 5); s.set("end_early_long", 10); self.assertEqual(c.shorten(n, n + timedelta(minutes=30)), n + timedelta(minutes=25)); self.assertEqual(c.shorten(n, n + timedelta(hours=1)), n + timedelta(minutes=50)); [s.run("DELETE FROM settings WHERE key=?", x) for x in ("end_early_short", "end_early_long", "second_tz", "third_tz", "holidays")]; s.run("DELETE FROM events"); s.run("DELETE FROM calendars WHERE id=?", k); c.load_cals()
+        e = ui_cal.EventDialog(c, dict(id=None, calendar_id=1, uid="n", summary="", location="", description="", start="2027-01-05T09:00:00", end="2027-01-05T10:00:00", allday=0, tz="Europe/Berlin", rrule="", exdates=[], recurrence_id="", reminder=15, status="busy", private=0, category="", organizer="", attendees=[], sequence=0)); e.online(); self.assertTrue(e.loc.text().startswith("https://meet.jit.si/")); e.reject()
+
+    def inv(self, uid, h, org="bo@x.de", method="REQUEST", at=ME[1], **kw):
+        d = (datetime.now() + timedelta(days=2)).replace(hour=h, minute=0, second=0, microsecond=0); e = dict(uid=uid, summary="Runde", location="", description="", start=d.isoformat(), end=(d + timedelta(hours=1)).isoformat(), allday=0, tz="Europe/Berlin", rrule="", exdates=[], recurrence_id="", reminder=-1, status="busy", private=0, category="", organizer=org, attendees=[dict(email=at, name="U")], sequence=0); e.update(kw); m = mu.build(("", at if method == "COUNTER" else org), [ME], [], [], "Runde", "x", calendar=(ical.write_ics([e], method), method)); i = self.s.add_message(self.f["inbox"], m.as_bytes())[0]; self.w.refresh(); return i, e
+
+    def test_besprechungen(self):
+        s, c = self.s, self.w.cal; i, e = self.inv("a1", 9); c.auto_answer([i]); self.assertIsNone(s.one("SELECT 1 FROM events")); s.set("auto_invites", "accept"); c.auto_answer([i]); self.assertIsNone(s.one("SELECT 1 FROM events")); s.insert("contacts", uid="b", name="Bo", emails='["bo@x.de"]'); c.auto_answer([i]); self.assertEqual(s.one("SELECT partstat FROM events")[0], "ACCEPTED"); self.assertEqual(s.one("SELECT COUNT(*) FROM outbox")[0], 1); c.auto_answer([i]); self.assertEqual(s.one("SELECT COUNT(*) FROM outbox")[0], 1)
+        j, _ = self.inv("a2", 9); c.auto_answer([j]); self.assertEqual(s.one("SELECT COUNT(*) FROM events")[0], 1); s.set("auto_invites", "decline"); c.auto_answer([j]); self.assertIn("Abgelehnt", s.one("SELECT subject FROM outbox ORDER BY id DESC")[0]); s.set("auto_invites", ""); s.run("DELETE FROM contacts"); s.run("DELETE FROM outbox")
+        self.w.go(0); self.pick(i); s.set("invite_delete", True); r = self.w.mail.reader; r.rsvp(ical.parse_ics(r.c.calendar[0])[1], "TENTATIVE"); self.assertEqual(self.folder(i), "trashTrash"); s.set("invite_delete", False); self.pick(j); old = X.ProposeDialog.exec; X.ProposeDialog.exec = lambda d: (d.a.setDateTime(d.a.dateTime().addSecs(7200)), True)[1]
+        try:
+            r.propose(ical.parse_ics(r.c.calendar[0])[1][0])
+        finally:
+            X.ProposeDialog.exec = old
+        o = mu.Content(mu.parse(bytes(s.one("SELECT raw FROM outbox ORDER BY id DESC")[0]))); self.assertEqual(o.calendar[1], "COUNTER"); self.assertIn("T110000", o.calendar[0].replace("T100000Z", "T110000")); s.run("DELETE FROM events")
+        _, m = self.inv("mine", 14, ME[1], at="bo@x.de"); k = c.store_event({**m, "calendar_id": 1}); x, n = self.inv("mine", 16, ME[1], "COUNTER", "bo@x.de"); self.pick(x); s.run("DELETE FROM outbox"); r.accept_counter(k, ical.parse_ics(r.c.calendar[0])[1][0]); self.assertEqual(s.one("SELECT start,sequence FROM events WHERE id=?", k)[:], (n["start"], 1)); self.assertIn("Einladung", s.one("SELECT subject FROM outbox")[0]); s.run("DELETE FROM events"); s.run("DELETE FROM outbox")
+
+    def test_kontakte(self):
+        p = self.w.people; p.import_csv("Vorname;Nachname;E-Mail-Adresse\nAna;Zorn;ana@x.de\nBea;Alt;bea@x.de\n".encode()); p.import_csv("Vorname;Nachname;E-Mail-Adresse;Firma\nAna;Zorn;ANA@x.de;ACME\n".encode()); self.assertEqual(self.s.one("SELECT COUNT(*) FROM contacts")[0], 2); self.assertEqual(self.s.one("SELECT org FROM contacts WHERE last='Zorn'")[0], "ACME"); self.s.set("name_order", "last"); self.s.set("contact_sort", "last"); p.refresh(); self.assertEqual([p.l.item(k).text() for k in range(p.l.count())], ["Alt, Bea", "Zorn, Ana"]); [self.s.run("DELETE FROM settings WHERE key=?", k) for k in ("name_order", "contact_sort")]; self.s.run("DELETE FROM contacts")
+
+    def test_leiste_und_einstellungen(self):
+        i = self.put("Offen"); X.set_due(self.s, [i], "2026-01-02"); t = self.s.insert("tasks", title="Müll"); self.s.set("taskbar", True); self.w.apply_settings(); b = self.w.side; self.assertTrue(b.isVisible()); x = [b.l.item(k).text() for k in range(b.l.count())]; self.assertTrue(any("Offen\nFällig 02.01.2026" == y for y in x)); [b.l.item(k).setCheckState(Qt.Checked) for k in range(b.l.count()) if b.l.item(k).text().startswith(("Offen", "Müll"))]; QTest.qWait(50); self.assertEqual((self.s.one("SELECT flagged FROM messages WHERE id=?", i)[0], self.s.one("SELECT done FROM tasks WHERE id=?", t)[0]), (0, 1)); self.s.set("taskbar", False); self.w.apply_settings()
+        for n in ("Allgemein", "Ansicht", "Symbolleiste", "Schreiben", "Rechtschreibung", "Signaturen", "Kalender", "Kontakte und Aufgaben", "Erinnerungen", "Suchen", "Konten", "Abwesenheit", "Regeln", "QuickSteps", "Aufräumen", "Kategorien", "Vorlagen", "Blockiert", "Daten", "Hilfe"):
+            d = ui_settings.Settings(self.w, n); d.show(); self.q.processEvents(); d.grab(); d.accept()
+        m = self.w.mail; self.s.set("toolbar", ["reply", "aloud"]); m.fill_toolbar(); self.assertEqual([a.text() for a in m.tb.actions() if a.text()], ["Antworten", "Vorlesen oder anhalten"]); self.s.set("toolbar_labels", True); m.fill_toolbar(); self.w.grab(); self.s.set("toolbar", ui_mail.TOOLBAR); self.s.set("toolbar_labels", False); m.fill_toolbar(); from PySide6.QtWidgets import QMenu
+        for f in (m.fill_view, m.fill_clean, m.fill_steps, m.fill_more, m.fill_cats, m.fill_snooze, lambda q: X.fill_due(m, q)):
+            q = QMenu(); f(q); self.assertGreater(len(q.actions()), 2)
+        for d in (X.SizeDialog(self.w), X.ArchiveDialog(self.w), X.FeedDialog(self.w), X.SyncStatus(self.w), X.RemindWindow(self.w), X.DueDialog(self.w), X.Immersive(self.w, "T", "Text " * 200)):
+            d.show(); self.q.processEvents(); d.grab(); d.close()
+
+    def test_speichern(self):
+        i = self.put("Datei", "Größe"); self.pick(i); m = self.w.mail; t = tempfile.mkdtemp(); old = ui_mail.QFileDialog.getSaveFileName
+        try:
+            for x, h in ((".pdf", "PDF (*.pdf)"), (".html", "Webseite (*.html)"), (".txt", "Nur Text (*.txt)"), (".eml", "Nachricht (*.eml)")):
+                ui_mail.QFileDialog.getSaveFileName = lambda *a, h=h: (t + "/D.eml", h); m.export(); d = open(t + "/D" + x, "rb").read(); self.assertTrue(d[:4] == b"%PDF" if x == ".pdf" else len(d) > 20)
+            self.assertIn("Größe", open(t + "/D.txt").read())
+        finally:
+            ui_mail.QFileDialog.getSaveFileName = old
+
+    def test_archivdialog(self):
+        a, b = self.put("alt", days=400), self.put("neu"); d = X.ArchiveDialog(self.w, self.f["inbox"]); self.assertEqual(d.ids(), [a]); d.accept(); self.assertEqual(self.folder(a), "archiveArchive"); self.assertEqual(self.folder(b), "inboxINBOX")
+
+
+if __name__ == "__main__":
+    unittest.main()

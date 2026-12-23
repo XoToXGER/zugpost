@@ -1,0 +1,519 @@
+"""IMAP-Abgleich, SMTP-Versand, Kontoerkennung und Zugangsdaten."""
+import base64, imaplib, json, re, smtplib, socket, ssl, threading, time, urllib.parse, urllib.request
+from datetime import datetime, timedelta
+from email.utils import getaddresses
+from .mailutil import strip_bcc
+
+imaplib._MAXLINE = 20_000_000
+TIMEOUT = 40
+SERVICE = "zugpost"
+_memory = {}
+
+PRESETS = {
+    "gmail.com": ("imap.gmail.com", 993, "ssl", "smtp.gmail.com", 465, "ssl"), "googlemail.com": ("imap.gmail.com", 993, "ssl", "smtp.gmail.com", 465, "ssl"),
+    "gmx.de": ("imap.gmx.net", 993, "ssl", "mail.gmx.net", 465, "ssl"), "gmx.net": ("imap.gmx.net", 993, "ssl", "mail.gmx.net", 465, "ssl"),
+    "web.de": ("imap.web.de", 993, "ssl", "smtp.web.de", 587, "starttls"), "t-online.de": ("secureimap.t-online.de", 993, "ssl", "securesmtp.t-online.de", 465, "ssl"),
+    "posteo.de": ("posteo.de", 993, "ssl", "posteo.de", 465, "ssl"), "mailbox.org": ("imap.mailbox.org", 993, "ssl", "smtp.mailbox.org", 465, "ssl"),
+    "icloud.com": ("imap.mail.me.com", 993, "ssl", "smtp.mail.me.com", 587, "starttls"), "me.com": ("imap.mail.me.com", 993, "ssl", "smtp.mail.me.com", 587, "starttls"),
+    "yahoo.com": ("imap.mail.yahoo.com", 993, "ssl", "smtp.mail.yahoo.com", 465, "ssl"), "yahoo.de": ("imap.mail.yahoo.com", 993, "ssl", "smtp.mail.yahoo.com", 465, "ssl"),
+}
+for d in ("outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "msn.com"):
+    PRESETS[d] = ("outlook.office365.com", 993, "ssl", "smtp-mail.outlook.com", 587, "starttls")
+
+
+class AuthError(Exception):
+    pass
+
+
+# --- Zugangsdaten im System-Schlüsselbund --------------------------------
+def secret_get(key):
+    if key in _memory:
+        return _memory[key]
+    try:
+        import keyring
+        return keyring.get_password(SERVICE, key)
+    except Exception:
+        return None
+
+
+def secret_set(key, value):
+    """True, wenn dauerhaft im Schlüsselbund gespeichert; sonst nur bis zum Beenden im Speicher."""
+    _memory[key] = value
+    try:
+        import keyring
+        keyring.set_password(SERVICE, key, value)
+        return keyring.get_password(SERVICE, key) == value
+    except Exception:
+        return False
+
+
+def secret_del(key):
+    _memory.pop(key, None)
+    try:
+        import keyring
+        keyring.delete_password(SERVICE, key)
+    except Exception:
+        pass
+
+
+def http(url, data=None, limit=10_000_000):
+    if not url.startswith("https://") and not url.startswith("http://"):
+        raise ValueError("Nur http- und https-Adressen sind erlaubt.")
+    body = urllib.parse.urlencode(data).encode() if data else None
+    r = urllib.request.Request(url, body, {"User-Agent": "Zugpost"})
+    try:
+        with urllib.request.urlopen(r, timeout=20) as f:
+            return f.read(limit)
+    except urllib.error.HTTPError as e:
+        if data is not None:
+            return e.read(limit)
+        raise
+
+
+def discover(addr):
+    dom = addr.rsplit("@", 1)[-1].lower()
+    if dom in PRESETS:
+        return PRESETS[dom]
+    import xml.etree.ElementTree as ET
+    for u in (f"https://autoconfig.{dom}/mail/config-v1.1.xml", f"https://autoconfig.thunderbird.net/v1.1/{dom}"):
+        try:
+            raw = http(u, limit=200_000)
+            if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+                continue
+            root, res = ET.fromstring(raw), []
+            for tag, typ in (("incomingServer", "imap"), ("outgoingServer", "smtp")):
+                best = None
+                for s in root.iter(tag):
+                    st = (s.findtext("socketType") or "").upper()
+                    if s.get("type") == typ and st in ("SSL", "STARTTLS") and (best is None or st == "SSL"):
+                        best = (s.findtext("hostname"), int(s.findtext("port")), "ssl" if st == "SSL" else "starttls")
+                res += best
+            return tuple(res)
+        except Exception:
+            continue
+    return (f"imap.{dom}", 993, "ssl", f"smtp.{dom}", 465, "ssl")
+
+
+# --- Microsoft-Anmeldung (Gerätecode) ------------------------------------
+MS = "https://login.microsoftonline.com/common/oauth2/v2.0/"
+MS_SCOPE = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+
+
+def ms_start(client):
+    r = json.loads(http(MS + "devicecode", {"client_id": client, "scope": MS_SCOPE}))
+    if "device_code" not in r:
+        raise AuthError(r.get("error_description", "Anmeldung nicht möglich").splitlines()[0])
+    return r
+
+
+def ms_poll(client, dev):
+    """None = noch offen, sonst Refresh-Token."""
+    r = json.loads(http(MS + "token", {"client_id": client, "grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": dev}))
+    if r.get("error") in ("authorization_pending", "slow_down"):
+        return None
+    if "refresh_token" not in r:
+        raise AuthError(r.get("error_description", "Anmeldung abgelehnt").splitlines()[0])
+    return r["refresh_token"]
+
+
+_tokens, _tlock = {}, threading.Lock()
+
+
+def access_token(acc):
+    with _tlock:
+        t = _tokens.get(acc["id"])
+        if t and t[1] > time.time() + 120:
+            return t[0]
+        ref = secret_get(f"oauth-{acc['id']}")
+        if not ref:
+            raise AuthError("Bitte bei Microsoft neu anmelden (Einstellungen > Konten).")
+        r = json.loads(http(MS + "token", {"client_id": acc["oauth_client"], "grant_type": "refresh_token", "refresh_token": ref, "scope": MS_SCOPE}))
+        if "access_token" not in r:
+            raise AuthError(r.get("error_description", "Anmeldung abgelaufen").splitlines()[0])
+        if r.get("refresh_token"):
+            secret_set(f"oauth-{acc['id']}", r["refresh_token"])
+        _tokens[acc["id"]] = (r["access_token"], time.time() + int(r.get("expires_in", 3600)))
+        return r["access_token"]
+
+
+def xoauth(acc):
+    return f"user={acc['username']}\x01auth=Bearer {access_token(acc)}\x01\x01"
+
+
+def password(acc):
+    p = secret_get(f"pw-{acc['id']}")
+    if not p:
+        raise AuthError("Kein Passwort hinterlegt.")
+    return p
+
+
+# --- IMAP ----------------------------------------------------------------
+def utf7_dec(s):
+    def f(m):
+        if not m[1]:
+            return "&"
+        b = m[1].replace(",", "/")
+        return base64.b64decode(b + "=" * (-len(b) % 4)).decode("utf-16-be", "replace")
+    return re.sub(r"&([^-]*)-", f, s)
+
+
+def utf7_enc(s):
+    def f(m):
+        return "&" + base64.b64encode(m[0].encode("utf-16-be")).decode().rstrip("=").replace("/", ",") + "-"
+    return re.sub(r"[^\x20-\x7e]+", f, s.replace("&", "&-"))
+
+
+def quote(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+ROLES = {"\\sent": "sent", "\\drafts": "drafts", "\\trash": "trash", "\\junk": "junk", "\\archive": "archive", "\\all": "all", "\\flagged": "all", "\\important": "all"}
+NAMES = {"sent": ("sent", "sent items", "sent messages", "gesendet", "gesendete objekte", "gesendete elemente", "sent mail"), "drafts": ("drafts", "draft", "entwürfe", "entwurf"),
+         "trash": ("trash", "papierkorb", "deleted items", "deleted messages", "gelöschte elemente", "gelöscht", "bin"),
+         "junk": ("junk", "spam", "junk-e-mail", "junk e-mail", "junk email", "spamverdacht", "bulk mail"), "archive": ("archive", "archiv", "archives")}
+FLAG = {"seen": "\\Seen", "flagged": "\\Flagged", "answered": "\\Answered"}
+
+
+def tls():
+    return ssl.create_default_context()
+
+
+def imap_connect(acc):
+    h, p, sec = acc["imap_host"], int(acc["imap_port"]), acc["imap_sec"]
+    if sec == "ssl":
+        c = imaplib.IMAP4_SSL(h, p, ssl_context=tls(), timeout=TIMEOUT)
+    else:
+        c = imaplib.IMAP4(h, p, timeout=TIMEOUT)
+        if sec == "starttls":
+            c.starttls(tls())
+        elif h not in ("localhost", "127.0.0.1", "::1"):
+            c.shutdown()
+            raise AuthError("Unverschlüsselte Verbindungen sind nur zum eigenen Rechner erlaubt.")
+    try:
+        if acc["auth"] == "microsoft":
+            tok = xoauth(acc)
+            c.authenticate("XOAUTH2", lambda _: tok.encode())
+        else:
+            pw = password(acc)
+            try:
+                c.login(acc["username"], pw)
+            except UnicodeEncodeError:
+                c.authenticate("PLAIN", lambda _: f"\0{acc['username']}\0{pw}".encode())
+    except imaplib.IMAP4.error as e:
+        c.shutdown()
+        raise AuthError(f"Anmeldung abgelehnt: {str(e).strip(chr(39) + 'b')[:200]}")
+    c.capability_set = set(" ".join(x.decode() for x in c.capability()[1]).upper().split())
+    return c
+
+
+def ok(res, what="Befehl"):
+    if res[0] != "OK":
+        raise imaplib.IMAP4.error(f"{what} fehlgeschlagen: {res[1]}")
+    return res[1]
+
+
+class Syncer:
+    def __init__(self, store, acc, progress=lambda s: None, on_new=lambda ids: None, stop=None):
+        self.s, self.acc, self.progress, self.on_new = store, acc, progress, on_new
+        self.stop = stop or threading.Event()
+        self.new_inbox = []
+
+    def run(self):
+        self.c = imap_connect(self.acc)
+        try:
+            self.push()
+            self.folders()
+            order = {"inbox": 0, "sent": 1, "drafts": 2}
+            fs = sorted(self.s.all("SELECT * FROM folders WHERE account_id=? AND selectable=1 AND role!='all'", self.acc["id"]), key=lambda f: order.get(f["role"], 5))
+            for f in fs:
+                if self.stop.is_set():
+                    break
+                self.folder(f)
+        finally:
+            try:
+                self.c.logout()
+            except Exception:
+                pass
+        return self.new_inbox
+
+    def folders(self):
+        seen, taken, rows = set(), set(), []
+        for l in ok(self.c.list(), "Ordnerliste"):
+            if isinstance(l, tuple):
+                m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") ", l[0]); path = l[1].decode("utf-8", "replace")
+            elif l:
+                m = re.match(rb"\((.*?)\) (NIL|\"(?:\\.|[^\"])*\") (.*)$", l)
+                path = m[3].decode("utf-8", "replace") if m else ""
+                if path.startswith('"'):
+                    path = re.sub(r"\\(.)", r"\1", path[1:-1])
+            else:
+                continue
+            if not m:
+                continue
+            fl = m[1].decode().lower().split()
+            delim = "" if m[2] == b"NIL" else m[2].decode()[1:-1].replace("\\\\", "\\")
+            name = utf7_dec(path)
+            role = "inbox" if path.upper() == "INBOX" else next((ROLES[x] for x in fl if x in ROLES), "")
+            rows.append([path, name, delim, role, int("\\noselect" not in fl and "\\nonexistent" not in fl)])
+            taken.add(role)
+        for r in rows:
+            leaf = (r[1].split(r[2])[-1] if r[2] else r[1]).lower()
+            if not r[3]:
+                for role, ns in NAMES.items():
+                    if leaf in ns and role not in taken:
+                        r[3] = role; taken.add(role)
+                        break
+        for path, name, delim, role, sel in rows:
+            seen.add(path)
+            disp = name.replace(delim, "/") if delim else name
+            self.s.run("""INSERT INTO folders(account_id,path,name,role,selectable) VALUES(?,?,?,?,?)
+              ON CONFLICT(account_id,path) DO UPDATE SET name=excluded.name,role=excluded.role,selectable=excluded.selectable""", self.acc["id"], path, disp, role, sel)
+        self.s.set(f"delim-{self.acc['id']}", next((r[2] for r in rows if r[2]), "/"))
+        for f in self.s.all("SELECT * FROM folders WHERE account_id=?", self.acc["id"]):
+            if f["path"] not in seen:
+                if self.s.one("SELECT 1 FROM ops o JOIN messages m ON m.id=o.msg_id WHERE m.folder_id=? OR m.server_folder=?", f["id"], f["id"]):
+                    continue
+                for m in self.s.all("SELECT id FROM messages WHERE folder_id=?", f["id"]):
+                    self.s.drop_message(m["id"])
+                self.s.run("DELETE FROM folders WHERE id=?", f["id"])
+        for role, name in (("trash", "Trash"), ("sent", "Sent"), ("drafts", "Drafts"), ("archive", "Archive"), ("junk", "Junk")):
+            if role not in taken and not self.s.folder_by_role(self.acc["id"], role):
+                if self.c.create(quote(name))[0] == "OK":
+                    self.c.subscribe(quote(name))
+                    self.s.run("INSERT OR IGNORE INTO folders(account_id,path,name,role) VALUES(?,?,?,?)", self.acc["id"], name, name, role)
+
+    def folder(self, f):
+        self.progress(f"{self.acc['name']}: {f['name']}")
+        if self.c.select(quote(f["path"]), readonly=True)[0] != "OK":
+            return
+        v = self.c.response("UIDVALIDITY")[1]
+        v = int(v[0]) if v and v[0] else 0
+        if f["uidvalidity"] is not None and f["uidvalidity"] != v:  # Server hat neu nummeriert
+            for m in self.s.all("SELECT id FROM messages WHERE server_folder=?", f["id"]):
+                self.s.drop_message(m["id"])
+        self.s.run("UPDATE folders SET uidvalidity=? WHERE id=?", v, f["id"])
+        uids = lambda r: {int(x) for x in b" ".join(y for y in ok(r, "Suche") if y).split()}
+        every = uids(self.c.uid("SEARCH", "ALL"))
+        want = every
+        if self.acc["sync_days"]:
+            d = datetime.now() - timedelta(days=self.acc["sync_days"])
+            mon = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[d.month - 1]
+            want = uids(self.c.uid("SEARCH", "SINCE", f"{d.day:02d}-{mon}-{d.year}"))
+        known = {r["uid"]: r["id"] for r in self.s.all("SELECT uid,id FROM messages WHERE server_folder=? AND uid IS NOT NULL", f["id"])}
+        pending = {r[0] for r in self.s.all("SELECT msg_id FROM ops WHERE account_id=?", self.acc["id"])}
+        for u, mid in known.items():
+            if u not in every and mid not in pending:
+                self.s.drop_message(mid)
+        have = sorted(set(known) & every)
+        for i in range(0, len(have), 400):
+            for u, fl, _, _ in self.fetch(have[i:i + 400], "(UID FLAGS)"):
+                mid = known.get(u)
+                if mid and mid not in pending:
+                    if "\\deleted" in fl:
+                        self.s.run("UPDATE messages SET deleted=1 WHERE id=?", mid)
+                    else:
+                        self.s.run("UPDATE messages SET seen=?,flagged=?,answered=? WHERE id=? AND (seen!=? OR flagged!=? OR answered!=?)",
+                                   *(x := ["\\seen" in fl, "\\flagged" in fl, "\\answered" in fl]), mid, *x)
+        first = not known and f["uidvalidity"] is None
+        new = sorted(want - set(known), reverse=True)
+        for i in range(0, len(new), 15):
+            if self.stop.is_set():
+                return
+            self.progress(f"{self.acc['name']}: {f['name']} ({min(i + 15, len(new))} von {len(new)})")
+            ids = []
+            for u, fl, date, raw in self.fetch(new[i:i + 15], "(UID FLAGS INTERNALDATE BODY.PEEK[])"):
+                if raw is None or "\\deleted" in fl:
+                    continue
+                mid, fresh = self.s.add_message(f["id"], raw, u, int("\\seen" in fl), int("\\flagged" in fl), int("\\answered" in fl), date)
+                if fresh:
+                    ids.append(mid)
+                    if f["role"] == "inbox" and not first:
+                        self.new_inbox.append(mid)
+            if ids:
+                self.on_new(f["id"])
+
+    def fetch(self, uids, what):
+        r = ok(self.c.uid("FETCH", ",".join(map(str, uids)), what), "Abruf")
+        out, i = [], 0
+        while i < len(r):
+            x = r[i]; i += 1
+            if x is None:
+                continue
+            head, raw = (x[0], x[1]) if isinstance(x, tuple) else (x, None)
+            if isinstance(x, tuple) and i < len(r) and isinstance(r[i], bytes):
+                head += r[i]; i += 1
+            u = re.search(rb"UID (\d+)", head)
+            if not u:
+                continue
+            fl = re.search(rb"FLAGS \((.*?)\)", head)
+            t = imaplib.Internaldate2tuple(head)
+            out.append((int(u[1]), fl[1].decode().lower().split() if fl else [], int(time.mktime(t)) if t else None, raw))
+        return out
+
+    # Lokale Änderungen zum Server bringen
+    def push(self):
+        for o in self.s.all("SELECT * FROM ops WHERE account_id=? ORDER BY id", self.acc["id"]):
+            if self.stop.is_set():
+                return
+            if not self.s.one("SELECT 1 FROM ops WHERE id=?", o["id"]):
+                continue
+            try:
+                self.do(o)
+                self.s.run("DELETE FROM ops WHERE id=?", o["id"])
+            except (imaplib.IMAP4.abort, OSError):
+                raise
+            except imaplib.IMAP4.error as e:
+                self.s.run("UPDATE ops SET tries=tries+1,error=? WHERE id=?", str(e)[:300], o["id"])
+                if o["tries"] >= 4:  # aufgeben: Nachricht wieder zeigen, wie sie auf dem Server liegt
+                    self.s.run("DELETE FROM ops WHERE id=?", o["id"])
+                    if o["op"] in ("move", "expunge"):
+                        self.s.run("UPDATE messages SET folder_id=COALESCE(server_folder,folder_id),deleted=0 WHERE id=?", o["msg_id"])
+                    self.progress(f"Änderung nicht übernommen: {str(e)[:120]}")
+
+    def path(self, fid):
+        r = self.s.one("SELECT path FROM folders WHERE id=?", fid)
+        if not r:
+            raise imaplib.IMAP4.error("Ordner nicht mehr vorhanden")
+        return quote(r[0])
+
+    def do(self, o):
+        m = self.s.one("SELECT * FROM messages WHERE id=?", o["msg_id"])
+        if not m:
+            return
+        if o["op"] == "append":
+            fl = " ".join(FLAG[k] for k in FLAG if m[k])
+            dr = self.s.one("SELECT role FROM folders WHERE id=?", m["folder_id"])["role"] == "drafts"
+            raw = self.s.raw(m["id"])
+            if not raw:
+                raise imaplib.IMAP4.error("Nachrichtendatei fehlt")
+            raw = re.sub(rb"\r?\n", b"\r\n", raw)
+            r = self.c.append(self.path(m["folder_id"]), f"({fl}{' ' if fl and dr else ''}{chr(92) + 'Draft' if dr else ''})", imaplib.Time2Internaldate(m["date"] or time.time()), raw)
+            ok(r, "Ablegen")
+            self.placed(m, m["folder_id"], "APPENDUID", r)
+            k, _, old = (o["arg"] or "").partition(":")
+            if k == "then-drop":
+                self.s.drop_message(int(old))
+            elif k == "then-expunge" and self.s.one("SELECT 1 FROM messages WHERE id=?", int(old)):
+                self.s.op(int(old), "expunge")
+            return
+        if m["uid"] is None or m["server_folder"] is None:
+            if self.s.one("SELECT 1 FROM ops WHERE msg_id=? AND op='append'", m["id"]):
+                raise imaplib.IMAP4.error("Nachricht ist noch nicht auf dem Server")
+            if o["op"] == "expunge":
+                self.s.drop_message(m["id"])
+            return
+        ok(self.c.select(self.path(m["server_folder"])), "Ordner öffnen")
+        u = str(m["uid"])
+        if o["op"][0] in "+-":
+            ok(self.c.uid("STORE", u, o["op"][0] + "FLAGS", f"({FLAG[o['op'][1:]]})"), "Markieren")
+        elif o["op"] == "move":
+            dst = int(o["arg"])
+            if dst == m["server_folder"]:
+                return
+            if "MOVE" in self.c.capability_set:
+                r = self.c.uid("MOVE", u, self.path(dst))
+            else:
+                r = self.c.uid("COPY", u, self.path(dst))
+            if r[0] != "OK" and dst != m["folder_id"]:
+                return
+            ok(r, "Verschieben")
+            code = self.c.response("COPYUID")[1]
+            if "MOVE" not in self.c.capability_set:
+                self.remove(u)
+            self.placed(m, dst, "COPYUID", ("OK", (code or []) + (r[1] or [])))
+        elif o["op"] == "expunge":
+            self.remove(u)
+            self.s.drop_message(m["id"])
+
+    def remove(self, u):
+        ok(self.c.uid("STORE", u, "+FLAGS", "(\\Deleted)"), "Löschen")
+        if "UIDPLUS" in self.c.capability_set:
+            ok(self.c.uid("EXPUNGE", u), "Löschen")
+        # Ohne UIDPLUS bleibt nur die Löschmarkierung: ein normales EXPUNGE träfe auch fremd markierte Mails.
+
+    def placed(self, m, fid, key, res):
+        blob = b" ".join(x for x in res[1] if isinstance(x, bytes))
+        uid = None
+        g = re.search(rb"APPENDUID \d+ (\d+)", blob) if key == "APPENDUID" else re.search(rb"(?:COPYUID )?\d+ [\d:,]+ (\d+)", blob)
+        if g:
+            uid = int(g[1])
+        elif m["msgid"] and self.c.select(self.path(fid), readonly=True)[0] == "OK":
+            r = self.c.uid("SEARCH", "HEADER", "Message-ID", quote(m["msgid"]))
+            hits = b" ".join(x for x in (r[1] or []) if x).split()
+            uid = int(hits[-1]) if hits else None
+        if uid is not None:
+            for d in self.s.all("SELECT id FROM messages WHERE server_folder=? AND uid=? AND id!=?", fid, uid, m["id"]):
+                self.s.drop_message(d["id"])
+        self.s.run("UPDATE messages SET uid=?,server_folder=? WHERE id=?", uid, fid if uid is not None else None, m["id"])
+
+
+def folder_command(store, acc, cmd, *paths):
+    """create / rename / delete auf dem Server ausführen (Pfade in Anzeigeform mit / als Trenner)."""
+    if acc["kind"] == "local":
+        return
+    c = imap_connect(acc)
+    try:
+        ok(getattr(c, cmd)(*[quote(p) for p in paths]), "Ordner ändern")
+        if cmd == "create":
+            c.subscribe(quote(paths[0]))
+    finally:
+        try:
+            c.logout()
+        except Exception:
+            pass
+
+
+# --- SMTP ----------------------------------------------------------------
+def smtp_connect(acc):
+    h, p, sec = acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_sec"]
+    if sec == "ssl":
+        s = smtplib.SMTP_SSL(h, p, timeout=TIMEOUT, context=tls())
+    else:
+        s = smtplib.SMTP(h, p, timeout=TIMEOUT)
+        if sec == "starttls":
+            s.starttls(context=tls())
+        elif h not in ("localhost", "127.0.0.1", "::1"):
+            s.close()
+            raise AuthError("Unverschlüsselte Verbindungen sind nur zum eigenen Rechner erlaubt.")
+    s.ehlo()
+    if s.has_extn("auth"):
+        try:
+            if acc["auth"] == "microsoft":
+                tok = xoauth(acc)
+                s.auth("XOAUTH2", lambda ch=None: tok if ch is None else "", initial_response_ok=True)
+            else:
+                s.login(acc["username"], password(acc))
+        except smtplib.SMTPAuthenticationError as e:
+            s.close()
+            raise AuthError(f"Anmeldung am Postausgang abgelehnt ({e.smtp_code}).")
+    elif sec != "none":
+        s.close()
+        raise AuthError("Der Postausgangsserver bietet keine Anmeldung an.")
+    return s
+
+
+def send_raw(acc, sender, rcpts, raw, dsn=False):
+    s = smtp_connect(acc)
+    try:
+        intl = any(ord(ch) > 127 for ch in sender + "".join(rcpts))
+        refused = s.sendmail(sender, rcpts, strip_bcc(raw), mail_options=["SMTPUTF8"] if intl and s.has_extn("smtputf8") else [], rcpt_options=["NOTIFY=SUCCESS,FAILURE"] if dsn and s.has_extn("dsn") else [])
+    finally:
+        try:
+            s.quit()
+        except Exception:
+            pass
+    return refused
+
+
+def friendly(e):
+    if isinstance(e, AuthError):
+        return str(e)
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "Das Zertifikat des Servers ist ungültig. Die Verbindung wurde aus Sicherheitsgründen abgebrochen."
+    if isinstance(e, socket.gaierror):
+        return "Server nicht gefunden. Ist die Adresse richtig und besteht eine Internetverbindung?"
+    if isinstance(e, (TimeoutError, ConnectionError)):
+        return "Der Server antwortet nicht."
+    if isinstance(e, smtplib.SMTPRecipientsRefused):
+        return "Empfänger abgelehnt: " + ", ".join(e.recipients)
+    return f"{type(e).__name__}: {str(e)[:250]}"

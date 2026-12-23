@@ -1,0 +1,385 @@
+import json, mimetypes, os, re, time, uuid
+from datetime import datetime, timedelta
+from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QFont, QTextCharFormat, QTextCursor, QTextListFormat
+from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
+from . import mailutil as mu, pgp, ui_extra as X
+from .ui_common import *
+
+
+class AddressEdit(QLineEdit):
+    """Mehrere Adressen mit Vorschlägen aus den Kontakten für den jeweils letzten Eintrag."""
+    def __init__(self, book):
+        super().__init__()
+        self.comp = QCompleter(book, self); self.comp.setWidget(self); self.comp.setCaseSensitivity(Qt.CaseInsensitive); self.comp.setFilterMode(Qt.MatchContains)
+        self.comp.activated.connect(self.put); self.textEdited.connect(self.suggest)
+
+    def last(self):
+        return re.split(r"[,;]\s*(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", self.text()[:self.cursorPosition()])[-1].strip()
+
+    def suggest(self):
+        t = self.last()
+        if len(t) < 2:
+            self.comp.popup().hide(); return
+        self.comp.setCompletionPrefix(t)
+        self.comp.complete()
+
+    def put(self, v):
+        c = self.cursorPosition(); head = self.text()[:c]; head = head[:len(head) - len(self.last())] if self.last() else head
+        self.setText(head + v + ", " + self.text()[c:].lstrip(" ,"))
+
+
+class Body(QTextEdit):
+    def __init__(self, win):
+        super().__init__(); self.win = win; self.setAcceptRichText(True)
+
+    def canInsertFromMimeData(self, m):
+        return m.hasUrls() or m.hasImage() or super().canInsertFromMimeData(m)
+
+    def insertFromMimeData(self, m):
+        files = [u.toLocalFile() for u in m.urls() if u.isLocalFile()] if m.hasUrls() else []
+        if files:
+            self.win.attach_files(files)
+        elif self.win.s.get("paste_plain", False) and m.hasText():
+            self.insertPlainText(m.text())
+        elif m.hasImage():
+            from PySide6.QtCore import QBuffer, QByteArray
+            b = QByteArray(); f = QBuffer(b); f.open(QBuffer.WriteOnly); m.imageData().save(f, "PNG")
+            self.win.add_attachment(f"Bild-{datetime.now():%H%M%S}.png", "image/png", bytes(b))
+        else:
+            super().insertFromMimeData(m)
+
+
+    def contextMenuEvent(self, e):
+        m = self.createStandardContextMenu(e.pos()); c = self.cursorForPosition(e.pos()); c.select(QTextCursor.WordUnderCursor); w = c.selectedText(); sp = self.win.main.speller(); g = sp.ask(w) if sp and w else None
+        if g is not None:
+            first = m.actions()[0] if m.actions() else None; acts = []
+            for t in g[:6]:
+                a = QAction(t, m); f = a.font(); f.setBold(True); a.setFont(f); a.triggered.connect(lambda _=0, t=t: c.insertText(t)); acts.append(a)
+            if not g:
+                a = QAction("Keine Vorschläge", m); a.setEnabled(False); acts.append(a)
+            a = QAction("Zum Wörterbuch hinzufügen", m); a.triggered.connect(lambda: (self.win.main.learn(w), self.win.hl.rehighlight())); acts.append(a); s = QAction(m); s.setSeparator(True); m.insertActions(first, acts + [s])
+        m.exec(e.globalPos())
+
+
+def sign_html(sig):
+    import html
+    return "<br>".join(html.escape(l) for l in sig.splitlines())
+
+
+class Compose(QMainWindow):
+    def __init__(self, main, account=None, to="", cc="", bcc="", subject="", quote=None, attachments=(), reply_to=None, headers=("", ""), draft_id=None, body_html=None, body_text=None, reply=False):
+        super().__init__()
+        self.setAttribute(Qt.WA_DeleteOnClose); self.main, self.s = main, main.store
+        self.reply_to, self.headers, self.draft_id, self.atts, self.sent = reply_to, headers, draft_id, [], False; g = self.s.get; self.is_reply, self.opts, self.named = reply, {k: v for k, v in {"Sensitivity": g("def_sensitivity", ""), "dsn": g("def_dsn", False)}.items() if v}, None
+        self.setWindowTitle(subject or "Neue Nachricht"); self.resize(860, 680); self.setWindowIcon(app_icon())
+        tb = QToolBar(); tb.setMovable(False); self.addToolBar(tb)
+        s = QToolButton(); s.setObjectName("primary"); s.setText("Senden"); s.setIcon(icon("send", "#ffffff")); s.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); s.setToolTip("Senden (Strg+Eingabe)")
+        s.clicked.connect(lambda: self.send()); tb.addWidget(s)
+        self.addAction(action(self, "Senden", None, self.send, "Ctrl+Return")) if g("ctrl_enter", True) else s.setToolTip("Senden"); self.addAction(action(self, "Nur Text einfügen", None, lambda: self.body.insertPlainText(QApplication.clipboard().text()), "Ctrl+Shift+V"))
+        tb.addAction(action(self, "Später senden", "clock", self.send_later)); tb.addSeparator()
+        tb.addAction(action(self, "Datei anhängen", "attach", self.pick_files, "Ctrl+Shift+A")); tb.addAction(action(self, "Adressbuch", "people", lambda: X.AddressPicker(self).exec(), "Ctrl+Shift+B")); tb.addAction(action(self, "Rechtschreibung prüfen", "spell", self.check_spelling, "F7"))
+        self.a_sign = action(self, "Mit PGP signieren", "sign", lambda v: None, check=True); self.a_enc = action(self, "Mit PGP verschlüsseln", "lock", self.enc_toggled, check=True)
+        if pgp.available():
+            tb.addAction(self.a_sign); tb.addAction(self.a_enc)
+        more = button("more", "Weitere Optionen"); more.setPopupMode(QToolButton.InstantPopup); m = QMenu(more); more.setMenu(m)
+        self.a_receipt = action(self, "Lesebestätigung anfordern", check=True); self.a_plain = action(self, "Nur Text senden", check=True)
+        pm = m.addMenu("Wichtigkeit"); self.importance = g("def_importance", 0) if not draft_id else 0; self.a_receipt.setChecked(g("def_receipt", False) and not draft_id); self.a_plain.setChecked(g("compose_plain", False))
+        from PySide6.QtGui import QActionGroup
+        g = QActionGroup(self)
+        for v, t in ((1, "Hoch"), (0, "Normal"), (-1, "Niedrig")):
+            a = QAction(t, g, checkable=True, checked=v == self.importance); a.triggered.connect(lambda _, v=v: setattr(self, "importance", v)); pm.addAction(a)
+        m.addActions([self.a_receipt, self.a_plain]); m.addAction("Nachrichtenoptionen …", lambda: X.MessageOptions(self).exec()); m.addSeparator(); self.sigs = m.addMenu("Signatur"); self.sigs.aboutToShow.connect(self.fill_signatures)
+        self.tpl = m.addMenu("Vorlage einfügen"); self.tpl.aboutToShow.connect(self.fill_templates)
+        m.addAction(action(self, "Als Vorlage speichern …", None, self.save_template)); m.addAction(action(self, "Entwurf speichern", None, lambda: self.save_draft(True), "Ctrl+S"))
+        tb.addWidget(more)
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(12, 10, 12, 6); g = QGridLayout(); g.setVerticalSpacing(5); v.addLayout(g)
+        self.frm = QComboBox()
+        for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1 ORDER BY position,id"):
+            self.frm.addItem(mu.formataddr_u((a["realname"], a["email"])), a["id"])
+        if account:
+            pick(self.frm, account)
+        book = QStringListModel(main.address_book(), self)
+        self.to, self.cc, self.bcc, self.subj = AddressEdit(book), AddressEdit(book), AddressEdit(book), QLineEdit(subject)
+        self.to.setText(to); self.cc.setText(cc); self.bcc.setText(bcc)
+        for i, (t, e) in enumerate((("Von", self.frm), ("An", self.to), ("Cc", self.cc), ("Bcc", self.bcc), ("Betreff", self.subj))):
+            l = QLabel(t); l.setBuddy(e); g.addWidget(l, i, 0); g.addWidget(e, i, 1); e.setAccessibleName(t)
+            if t == "Bcc":
+                self.bcc_l = l
+        show = QToolButton(); show.setText("Bcc"); show.setToolTip("Bcc-Feld anzeigen"); show.clicked.connect(lambda: (self.show_bcc(), self.bcc.setFocus())); self.b_bcc = show; g.addWidget(show, 2, 2)
+        self.bcc.setVisible(bool(bcc)); self.bcc_l.setVisible(bool(bcc))
+        fb = QHBoxLayout(); fb.setSpacing(1); v.addLayout(fb)
+        self.body = Body(self); self.hl = X.Highlighter(self.body.document(), main); self.body.setTabChangesFocus(False)
+        f = QFont(self.s.get("compose_font", "")) if self.s.get("compose_font") else self.body.font(); f.setPointSize(self.s.get("compose_size", 11)); self.body.document().setDefaultFont(f)
+        for ic, tip, fn, key in (("bold", "Fett", self.bold, "Ctrl+B"), ("italic", "Kursiv", lambda: self.fmt(lambda c, o: c.setFontItalic(not o.fontItalic())), "Ctrl+I"),
+                                 ("underline", "Unterstrichen", lambda: self.fmt(lambda c, o: c.setFontUnderline(not o.fontUnderline())), "Ctrl+U"), ("list", "Aufzählung", self.bullets, None),
+                                 ("color", "Schriftfarbe", self.color, None), ("link", "Link einfügen", self.link, "Ctrl+K")):
+            b = button(ic, tip, fn); fb.addWidget(b)
+            if key:
+                b.setShortcut(key)
+        self.fsize = combo([(x, f"{x} pt") for x in (9, 10, 11, 12, 14, 18, 24)], self.s.get("compose_size", 11)); self.fsize.activated.connect(lambda: self.fmt(lambda c, o: c.setFontPointSize(self.fsize.currentData())))
+        fb.addWidget(self.fsize); fb.addStretch()
+        v.addWidget(self.body, 1); self.attrow = QHBoxLayout(); self.attrow.setAlignment(Qt.AlignLeft); v.addLayout(self.attrow); self.setCentralWidget(w)
+        self.setAcceptDrops(True)
+        if body_html is not None:
+            self.body.setHtml(body_html)
+        elif body_text is not None:
+            self.body.setPlainText(body_text)
+        else:
+            sig = self.signature()
+            self.body.setHtml("<p><br></p>" + (f"<p>-- <br>{sign_html(sig)}</p>" if sig else "") + (quote or ""))
+        self.cur_sig = self.signature(); self.frm.currentIndexChanged.connect(self.swap_signature)
+        for n, t, d in attachments:
+            self.add_attachment(n, t, d)
+        self.body.moveCursor(QTextCursor.Start); (self.body if to else self.to).setFocus()
+        self.dirty = False
+        for x in (self.to, self.cc, self.bcc, self.subj):
+            x.textChanged.connect(self.touch)
+        self.body.textChanged.connect(self.touch); self.subj.textChanged.connect(lambda t: self.setWindowTitle(t or "Neue Nachricht"))
+        self.timer = QTimer(self, interval=1000 * max(5, self.s.get("autosave", 30))); self.timer.timeout.connect(lambda: self.dirty and self.save_draft()); self.s.get("autosave", 30) and self.timer.start()
+        self.baseline = self.body.toPlainText()
+
+    def touch(self):
+        self.dirty = True
+
+    def acc(self):
+        return self.s.one("SELECT * FROM accounts WHERE id=?", self.frm.currentData())
+
+    def show_bcc(self):
+        self.bcc.setVisible(True); self.bcc_l.setVisible(True); self.b_bcc.hide()
+
+    def signature(self):
+        a = self.acc(); k = self.named
+        if not a:
+            return ""
+        if k is None:
+            k = (self.s.get("sig_use", {}).get(str(a["id"])) or ["acc", "acc"])[int(self.is_reply)]
+        return a["signature"] if k == "acc" else "" if k == "none" else self.s.get("signatures", {}).get(k[2:], "")
+
+    def fill_signatures(self):
+        self.sigs.clear()
+        for k, t in [("acc", "Signatur des Kontos"), ("none", "Keine")] + [("n:" + n, n) for n in sorted(self.s.get("signatures", {}))]:
+            self.sigs.addAction(t, lambda k=k: (setattr(self, "named", k), self.swap_signature()))
+
+    def check_spelling(self, quiet=False):
+        if not self.main.speller():
+            quiet or tell(self, "Rechtschreibung", "Die Prüfung ist ausgeschaltet." if not self.s.get("spell", True) else "Dafür werden die Pakete hunspell und hunspell-de gebraucht:\nsudo pacman -S hunspell hunspell-de"); return True
+        ok = X.SpellDialog(self).run(); quiet or not ok or self.main.say("Rechtschreibprüfung abgeschlossen"); return ok
+
+    def swap_signature(self):
+        old, new = self.cur_sig, self.signature(); self.cur_sig = new
+        if old and old != new:
+            c = self.body.document().find("-- \u2028" + old.replace("\n", "\u2028"))
+            t = self.body.document().toRawText(); k = "-- \u2028" + old.replace("\n", "\u2028"); i = t.find(k)
+            if i >= 0:
+                c = QTextCursor(self.body.document()); c.setPosition(i); c.setPosition(i + len(k), QTextCursor.KeepAnchor); c.insertText(("-- \u2028" + new.replace("\n", "\u2028")) if new else "")
+        elif new and not old:
+            t = self.body.document().begin()
+            while t.isValid() and not (X.QUOTE.match(t.text().strip()) and t.text().strip() != "--"):
+                t = t.next()
+            c = QTextCursor(self.body.document()); c.setPosition(t.position()) if t.isValid() else c.movePosition(QTextCursor.End); t.isValid() or c.insertBlock(); c.insertText("-- \u2028" + new.replace("\n", "\u2028")); t.isValid() and c.insertBlock()
+
+    # Formatierung
+    def fmt(self, fn):
+        o = self.body.currentCharFormat(); c = QTextCharFormat(); fn(c, o); self.body.mergeCurrentCharFormat(c); self.body.setFocus()
+
+    def bold(self):
+        self.fmt(lambda c, o: c.setFontWeight(QFont.Normal if o.fontWeight() > QFont.Medium else QFont.Bold))
+
+    def bullets(self):
+        c = self.body.textCursor()
+        if c.currentList():
+            c.currentList().remove(c.block()); f = c.blockFormat(); f.setIndent(0); c.setBlockFormat(f)
+        else:
+            c.createList(QTextListFormat.ListDisc)
+        self.body.setFocus()
+
+    def color(self):
+        c = QColorDialog.getColor(parent=self)
+        if c.isValid():
+            self.fmt(lambda x, o: x.setForeground(c))
+
+    def link(self):
+        c = self.body.textCursor(); u, ok = QInputDialog.getText(self, "Link einfügen", "Adresse:", text="https://")
+        u = u.strip()
+        if ok and re.match(r"(https?|mailto):.{3,}", u):
+            f = QTextCharFormat(); f.setAnchor(True); f.setAnchorHref(u); f.setForeground(QColor("#1f5f80")); f.setFontUnderline(True)
+            c.insertText(c.selectedText() or u, f); c.insertText(" ", QTextCharFormat())
+
+    # Anhänge
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.attach_files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+
+    def pick_files(self):
+        self.attach_files(QFileDialog.getOpenFileNames(self, "Dateien anhängen")[0])
+
+    def attach_files(self, files):
+        for f in files:
+            if os.path.isdir(f):
+                tell(self, "Ordner", f"„{os.path.basename(f)}“ ist ein Ordner. Bitte einzelne Dateien oder ein Archiv anhängen."); continue
+            try:
+                self.add_attachment(os.path.basename(f), mimetypes.guess_type(f)[0] or "application/octet-stream", open(f, "rb").read())
+            except OSError as e:
+                tell(self, "Anhang", f"Die Datei konnte nicht gelesen werden: {e.strerror}", True)
+
+    def add_attachment(self, name, mime, data):
+        a = (name, mime, data); self.atts.append(a); self.touch() if hasattr(self, "dirty") else None
+        b = button("attach", "Klicken zum Entfernen", text=f"{name[:40]} ({size_text(len(data))})  ×"); self.attrow.addWidget(b)
+        b.clicked.connect(lambda: (self.atts.remove(a), b.deleteLater(), self.touch()))
+
+    # Vorlagen
+    def fill_templates(self):
+        self.tpl.clear()
+        for t in self.s.all("SELECT * FROM templates ORDER BY name"):
+            self.tpl.addAction(t["name"], lambda t=dict(t): self.use_template(t))
+        if self.tpl.isEmpty():
+            self.tpl.addAction("Noch keine Vorlagen").setEnabled(False)
+
+    def use_template(self, t):
+        if t["subject"] and not self.subj.text():
+            self.subj.setText(t["subject"])
+        self.body.textCursor().insertHtml(t["body"])
+
+    def save_template(self):
+        n, ok = QInputDialog.getText(self, "Vorlage speichern", "Name:", text=self.subj.text())
+        if ok and n.strip():
+            self.s.insert("templates", name=n.strip(), subject=self.subj.text(), body=self.body.toHtml())
+
+    def enc_toggled(self, on):
+        if on:
+            self.a_sign.setChecked(True)
+
+    # Erzeugen, speichern, senden
+    def make(self, draft=False):
+        a = self.acc()
+        html = None if self.a_plain.isChecked() else clean_html(self.body.toHtml())
+        return a, mu.build((a["realname"], a["email"]), mu.split_addresses(self.to.text()), mu.split_addresses(self.cc.text()), mu.split_addresses(self.bcc.text()), self.subj.text(),
+                           self.body.toPlainText(), html, self.atts, self.importance, self.a_receipt.isChecked(), *self.headers, extra={"Sensitivity": self.opts.get("Sensitivity"), "Reply-To": self.opts.get("Reply-To"), "Expires": self.opts.get("expires") and mu.formatdate(self.opts["expires"], localtime=True)})
+
+    def empty(self):
+        return self.body.toPlainText() == self.baseline and not (self.subj.text() or self.to.text() or self.atts)
+
+    def save_draft(self, loud=False):
+        a = self.acc()
+        if not a or self.sent:
+            return
+        f = self.s.folder_by_role(a["id"], "drafts") or self.s.folder_by_role(self.s.one("SELECT id FROM accounts WHERE kind='local'")[0], "drafts")
+        old = self.draft_id
+        self.draft_id, _ = self.s.add_message(f["id"], self.make(True)[1].as_bytes(), seen=1); self.s.op(self.draft_id, "append")
+        if old and self.s.one("SELECT 1 FROM messages WHERE id=?", old):
+            self.s.expunge(old)
+        self.dirty = False; self.main.engine.changed.emit()
+        if loud:
+            self.main.say("Entwurf gespeichert")
+
+    def problems(self):
+        rc = [x for e in (self.to, self.cc, self.bcc) for x in mu.split_addresses(e.text())]
+        raw = [p.strip() for e in (self.to, self.cc, self.bcc) for p in re.split(r'[,;](?=(?:[^"]*"[^"]*")*[^"]*$)', e.text()) if p.strip()]
+        bad = [p for p in raw if not any(mu.valid_address(x[1]) for x in mu.split_addresses(p))]
+        return rc, bad
+
+    def send(self, at=None):
+        a = self.acc()
+        if not a:
+            tell(self, "Kein Konto", "Richte zuerst unter Einstellungen > Konten ein E-Mail-Konto ein.", True); return
+        for e in (self.to, self.cc, self.bcc):
+            self.main.expand_lists(e)
+        rc, bad = self.problems()
+        if bad:
+            tell(self, "Adresse prüfen", "Diese Empfänger sind keine gültigen Adressen:\n" + "\n".join(bad[:8]), True); return
+        if not rc:
+            tell(self, "Kein Empfänger", "Bitte mindestens eine Person eintragen."); return
+        if not self.subj.text().strip() and not ask(self, "Kein Betreff", "Ohne Betreff senden?", "Senden"):
+            return
+        own = self.body.toPlainText().split("\n-- \n")[0].split("schrieb:")[0]
+        if self.s.get("check_att", True) and not self.atts and re.search(r"(?i)\b(im|als|den|siehe) anhang|angehängt|beigefügt|\battached\b", own) and not ask(self, "Anhang vergessen?", "Du erwähnst einen Anhang, es ist aber keiner angefügt. Trotzdem senden?", "Senden"):
+            return
+        if self.s.get("spell_before", False) and not self.check_spelling(True) and not ask(self, "Rechtschreibung", "Die Prüfung ist noch nicht fertig. Trotzdem senden?", "Senden"):
+            return
+        _, msg = self.make(); raw = None
+        try:
+            if self.a_enc.isChecked():
+                if mu.split_addresses(self.bcc.text()):
+                    tell(self, "Bcc und Verschlüsselung", "Bei verschlüsselten Nachrichten wären Bcc-Empfänger über ihre Schlüssel erkennbar. Bitte Bcc leeren.", True); return
+                raw = pgp.encrypt(msg, [x[1] for x in rc], a["email"], self.a_sign.isChecked())
+            elif self.a_sign.isChecked():
+                raw = pgp.sign(msg, a["email"])
+        except Exception as e:
+            tell(self, "PGP", str(e), True); return
+        now = int(time.time())
+        self.s.insert("outbox", account_id=a["id"], raw=raw or msg.as_bytes(), sender=a["email"], rcpts=json.dumps(list(dict.fromkeys(x[1] for x in rc))), subject=self.subj.text(),
+                      send_at=at or now + self.s.get("undo_seconds", 10), draft_id=self.draft_id, reply_to=self.reply_to, dsn=int(bool(self.opts.get("dsn"))))
+        self.sent = True; self.main.queued(at); self.close()
+
+    def send_later(self):
+        d = QDialog(self); d.setWindowTitle("Später senden"); v = QVBoxLayout(d); v.addWidget(label("Zugpost muss zu diesem Zeitpunkt laufen, sonst wird beim nächsten Start gesendet.", "dim", True))
+        e = QDateTimeEdit(QDateTime.currentDateTime().addSecs(3600)); e.setCalendarPopup(True); e.setDisplayFormat("dd.MM.yyyy HH:mm"); v.addWidget(e)
+        t = (datetime.now() + timedelta(days=1)).replace(hour=8, minute=0)
+        b = button("clock", "Morgen früh", lambda: e.setDateTime(QDateTime(t)), "Morgen, 8:00 Uhr"); v.addWidget(b)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.button(QDialogButtonBox.Ok).setText("Planen"); bb.button(QDialogButtonBox.Cancel).setText("Abbrechen"); bb.accepted.connect(d.accept); bb.rejected.connect(d.reject); v.addWidget(bb)
+        if d.exec():
+            if e.dateTime() <= QDateTime.currentDateTime():
+                tell(self, "Zeitpunkt", "Der Zeitpunkt liegt in der Vergangenheit."); return
+            self.send(int(e.dateTime().toSecsSinceEpoch()))
+
+    def closeEvent(self, e):
+        if not self.sent and self.dirty and not self.empty():
+            from PySide6.QtWidgets import QMessageBox
+            b = QMessageBox(self); b.setWindowTitle("Nachricht schließen"); b.setText("Entwurf speichern?")
+            y = b.addButton("Speichern", QMessageBox.AcceptRole); n = b.addButton("Verwerfen", QMessageBox.DestructiveRole); c = b.addButton("Abbrechen", QMessageBox.RejectRole); b.exec()
+            if b.clickedButton() is y:
+                self.save_draft()
+            elif b.clickedButton() is n:
+                if self.draft_id and self.s.one("SELECT 1 FROM messages WHERE id=?", self.draft_id):
+                    self.s.expunge(self.draft_id); self.main.engine.changed.emit()
+            else:
+                e.ignore(); return
+        self.timer.stop(); self.main.composers.discard(self); super().closeEvent(e)
+
+
+def clean_html(h):
+    """Qt-Ballast entfernen; Farben des dunklen Designs nicht mitsenden."""
+    m = re.search(r"(?is)<body[^>]*>(.*)</body>", h)
+    b = m[1] if m else h
+    b = re.sub(r"\s*-qt-[\w-]+:[^;\"]*;?", "", b)
+    return f'<html><body style="font-family:sans-serif">{b}</body></html>'
+
+
+def reply_window(main, mid, mode, use=None):
+    """mode: reply | all | forward | draft | again"""
+    s = main.store; raw = s.raw(mid); m = mu.parse(raw); c = use or mu.Content(m); r = s.one("SELECT * FROM messages WHERE id=?", mid); acc = s.account_of(mid)
+    import html as H
+    subj = mu.hdr(m, "Subject")
+    if mode in ("draft", "again"):
+        return Compose(main, acc["id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), subj, attachments=[(a["name"], a["type"], a["data"]) for a in c.attachments],
+                       draft_id=mid if mode == "draft" else None, body_html=c.html, body_text=c.text, headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References")) if mode == "draft" else ("", ""))
+    mine = {a[0].lower() for a in s.all("SELECT email FROM accounts WHERE kind='imap'")}
+    text = c.text if c.text is not None else mu.html_to_text(c.html or "")
+    q = "<br>".join(H.escape(l) for l in text[:60000].splitlines())
+    style = s.get("quote_forward" if mode == "forward" else "quote_reply", "include" if mode == "forward" else "indent"); whole = [(mu.safe_name(re.sub(r'[:*?"<>|]', "_", subj or "Nachricht"))[:80] + ".eml", "application/octet-stream", raw)]; pre = "<br>".join("&gt; " + H.escape(l) for l in text[:60000].splitlines())
+    if mode == "forward":
+        fs = subj if re.match(r"(?i)(fwd?|wg):", subj) else "Fwd: " + subj
+        if style == "attach":
+            return Compose(main, acc["id"], subject=fs, attachments=whole, reply=True)
+        head = "".join(f"<b>{t}:</b> {H.escape(mu.hdr(m, k))}<br>" for t, k in (("Von", "From"), ("Datum", "Date"), ("An", "To"), ("Cc", "Cc"), ("Betreff", "Subject")) if mu.hdr(m, k))
+        return Compose(main, acc["id"], subject=fs, reply=True, quote=f"<p>---------- Weitergeleitete Nachricht ----------<br>{head}</p><p>{pre if style == 'prefix' else q}</p>",
+                       attachments=[(a["name"], a["type"], a["data"]) for a in c.visible_attachments()])
+    src = mu.hdr(m, "Reply-To") or mu.hdr(m, "From"); to = mu.split_addresses(src)
+    if to and to[0][1].lower() in mine:
+        to = mu.split_addresses(mu.hdr(m, "To"))
+    seen = {a.lower() for _, a in to} | mine
+    cc = []
+    if mode == "all":
+        for n, a in mu.split_addresses(mu.hdr(m, "To")) + mu.split_addresses(mu.hdr(m, "Cc")):
+            if a.lower() not in seen:
+                seen.add(a.lower()); cc.append((n, a))
+    j = lambda xs: ", ".join(mu.formataddr_u(x) for x in xs)
+    who = r["sender_name"] or r["sender"]
+    q = f"<p>{pre}</p>" if style == "prefix" else f"<p>{q}</p>" if style == "include" else f"<blockquote style='margin-left:12px;color:#5d6b73'>{q}</blockquote>"
+    return Compose(main, acc["id"] if acc["kind"] == "imap" else None, j(to), j(cc), subject=subj if re.match(r"(?i)(re|aw):", subj) else "Re: " + subj, reply_to=mid, headers=(r["msgid"], mu.hdr(m, "References")), reply=True, attachments=whole if style == "attach" else (),
+                   quote=None if style in ("none", "attach") else f"<p>Am {datetime.fromtimestamp(r['date']):%d.%m.%Y um %H:%M} schrieb {H.escape(who)}:</p>{q}")

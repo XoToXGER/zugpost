@@ -1,0 +1,553 @@
+import argparse, json, os, re, shutil, signal, sys, threading, time
+from datetime import datetime, timedelta
+from PySide6.QtCore import QLockFile, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
+from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, rules, ui_extra as X
+from .store import Store, data_dir, restore_backup
+from .ui_cal import CalendarPage
+from .ui_common import *
+from .ui_compose import Compose, reply_window
+from .ui_mail import MailPage
+from .ui_misc import NotesPage, PeoplePage, TasksPage
+from .ui_settings import AccountDialog, RuleDialog, Settings
+
+
+class Engine(QObject):
+    """Abgleich, Postausgang, Erinnerungen und Internetkalender."""
+    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool)
+
+    def __init__(self, store):
+        super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False)
+        self.t_sync = QTimer(self); self.t_sync.timeout.connect(self.sync); self.t_out = QTimer(self, interval=1000); self.t_out.timeout.connect(self.outbox); self.t_min = QTimer(self, interval=20000); self.t_min.timeout.connect(self.minute); self.t_push = QTimer(self, singleShot=True, interval=4000); self.t_push.timeout.connect(lambda: self.sync(False)); self.next_ics = 0; self.t_goog = QTimer(self, interval=120000); self.t_goog.timeout.connect(self.google); self.t_gsoon = QTimer(self, singleShot=True, interval=1500); self.t_gsoon.timeout.connect(self.google); self.grun, self.gagain, self.gstop = set(), False, threading.Event(); self.state, self.force, self.next_feeds = {}, False, 0
+        for r in store.all("SELECT id FROM outbox WHERE status='sendet'"):
+            store.update("outbox", r[0], status="Fehler", error="Zugpost wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht schon angekommen ist.")
+
+    def start(self):
+        self.interval(); self.t_out.start(); self.t_min.start(); QTimer.singleShot(400, self.sync); QTimer.singleShot(1500, self.minute); self.t_goog.start(); QTimer.singleShot(300, self.google)
+
+    def interval(self):
+        n = self.s.get("interval", 5); self.t_sync.start(n * 60000) if n else self.t_sync.stop()
+
+    def bg(self, *a):
+        self.threads = [t for t in self.threads if t.is_alive()] + [background(self.s, *a)]
+
+    def push_soon(self):
+        if not self.offline and self.s.one("SELECT 1 FROM ops"):
+            self.t_push.start()
+
+    def cancel(self):
+        """Laufende Abgleiche abbrechen; schon Übertragenes bleibt."""
+        [e.set() for e in self.run.values()]; self.again.clear(); self.gagain = False; self.t_push.stop(); self.gstop.set(); self.gstop = threading.Event(); self.progress.emit("Senden und Empfangen abgebrochen")
+
+    def sync(self, send=True):
+        if self.offline or self.stop.is_set():
+            return
+        self.force = self.force or send is not False
+        for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1"):
+            i = a["id"]
+            if i in self.run:
+                self.again.add(i); continue
+            ev = self.run[i] = threading.Event()
+
+            def work(note, a=a, ev=ev):
+                new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run()
+                keep = rules.apply(self.s, new); extras.autoreply(self.s, keep); return keep
+
+            def note(x):
+                self.progress.emit(x) if x else self.changed.emit()
+
+            def done(new, i=i, a=a):
+                self.finish(i); self.state[a["name"]] = f"Zuletzt abgeglichen um {datetime.now():%H:%M}" + (f", {len(new)} neu" if new else ""); self.changed.emit(); self.progress.emit(f"Aktualisiert um {datetime.now():%H:%M}")
+                if new:
+                    self.arrived.emit(new)
+                self.push_soon()
+
+            def fail(e, i=i, a=a):
+                self.finish(i); self.state[a["name"]] = net.friendly(e); self.changed.emit(); self.failed.emit(a["name"], net.friendly(e))
+            self.bg(work, done, fail, note)
+
+    def google_soon(self):
+        if not self.offline and self.s.get("google_accounts") and gcal.pending(self.s):
+            self.t_gsoon.start()
+
+    def google_stop(self):
+        self.gstop.set(); [t.join(45) for t in self.threads if getattr(t, "google", False)]; self.gstop = threading.Event(); self.grun.clear()
+
+    def google(self):
+        if self.offline or self.stop.is_set():
+            return
+        for a in self.s.get("google_accounts", []):
+            if a in self.grun:
+                self.gagain = True; continue
+            self.grun.add(a); ev = self.gstop
+
+            def done(y, a=a):
+                self.grun.discard(a); self.s.set("google_error", "; ".join(y.errors)[:500]); self.calendars.emit(y.changed)
+                if self.gagain:
+                    self.gagain = False; self.t_gsoon.start()
+
+            def fail(e, a=a):
+                self.grun.discard(a); auth = isinstance(e, gcal.GAuthError); new = self.s.get("google_error", "") != "auth"; self.s.set("google_error", "auth" if auth else net.friendly(e)); self.calendars.emit(True)
+                if auth and new:
+                    self.failed.emit("Google-Kalender", str(e))
+            self.bg(lambda _, a=a: gcal.Sync(self.s, a, ev).run(), done, fail); self.threads[-1].google = True
+
+    def finish(self, i):
+        self.run.pop(i, None)
+        if i in self.again:
+            self.again.discard(i); self.t_push.start()
+
+    def remove_account(self, i):
+        if i in self.run:
+            self.run[i].set()
+            for t in self.threads:
+                t.join(45)
+        self.s.run("DELETE FROM outbox WHERE account_id=?", i); self.s.run("DELETE FROM ops WHERE account_id=?", i)
+        for r in self.s.all("SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.account_id=?", i):
+            self.s.drop_message(r[0])
+        self.s.run("DELETE FROM folders WHERE account_id=?", i); self.s.run("DELETE FROM accounts WHERE id=?", i); net.secret_del(f"pw-{i}"); net.secret_del(f"oauth-{i}")
+
+    def outbox(self):
+        if self.offline or self.sending or self.stop.is_set() or not (self.force or self.s.get("send_now", True)):
+            return
+        o = self.s.one("SELECT * FROM outbox WHERE status='wartet' AND send_at<=? ORDER BY send_at,id", int(time.time()))
+        if not o:
+            self.force = False; return
+        a = self.s.one("SELECT * FROM accounts WHERE id=?", o["account_id"])
+        if not a:
+            self.s.update("outbox", o["id"], status="Fehler", error="Das Konto gibt es nicht mehr."); return
+        self.sending = True; self.s.update("outbox", o["id"], status="sendet")
+
+        def done(ref):
+            self.sending = False
+            if a["save_sent"]:
+                f = self.s.folder_by_role(a["id"], "sent") or self.s.folder_by_role(self.s.one("SELECT id FROM accounts WHERE kind='local'")[0], "sent"); m, _ = self.s.add_message(f["id"], bytes(o["raw"]), seen=1); self.s.op(m, "append")
+            if o["reply_to"] and self.s.one("SELECT 1 FROM messages WHERE id=?", o["reply_to"]):
+                self.s.set_flag(o["reply_to"], "answered", True)
+            if o["draft_id"] and self.s.one("SELECT 1 FROM messages WHERE id=?", o["draft_id"]):
+                self.s.expunge(o["draft_id"])
+            self.s.run("DELETE FROM outbox WHERE id=?", o["id"]); self.changed.emit(); self.push_soon(); self.progress.emit(f"Gesendet: {o['subject']}")
+            if ref:
+                self.failed.emit(a["name"], "Nicht zugestellt an: " + ", ".join(ref))
+
+        def fail(e):
+            self.sending = False; self.s.update("outbox", o["id"], status="Fehler", error=net.friendly(e)); self.changed.emit(); self.failed.emit(a["name"], f"„{o['subject']}“ wurde nicht gesendet und liegt im Postausgang.\n{net.friendly(e)}")
+        self.bg(lambda _: net.send_raw(a, o["sender"], json.loads(o["rcpts"]), bytes(o["raw"]), bool(o["dsn"])), done, fail)
+
+    def minute(self):
+        w = rules.wake_snoozed(self.s)
+        if w:
+            self.changed.emit(); self.arrived.emit(w)
+        now = datetime.now(); due = []
+        for e in self.s.all("SELECT * FROM events WHERE reminder>=0 AND calendar_id IN (SELECT id FROM calendars WHERE visible=1)"):
+            for a, b, _ in ical.expand(e, now - timedelta(minutes=5), now + timedelta(minutes=e["reminder"] + 1)):
+                t = int(a.timestamp())
+                if a - timedelta(minutes=e["reminder"]) <= now and t > (e["reminded"] or 0) and a > now - timedelta(minutes=5):
+                    self.s.update("events", e["id"], reminded=t); due.append((e["summary"], a, bool(e["allday"]), e["location"], b))
+        for m in self.s.all("SELECT id,subject,due,remind FROM messages WHERE remind>0 AND remind<=? AND flagged=1 AND deleted=0", int(time.time())):
+            self.s.update("messages", m["id"], remind=0); d = datetime.fromisoformat(m["due"]) if m["due"] else datetime.fromtimestamp(m["remind"]); due.append(("Nachverfolgung: " + (m["subject"] or "(kein Betreff)"), d, bool(m["due"]), "", d + timedelta(days=1)))
+        if self.s.get("task_remind", False) and now.hour >= self.s.get("task_hour", 9):
+            for t in self.s.all("SELECT * FROM tasks WHERE done=0 AND due!='' AND due<=? AND reminded=0", now.date().isoformat()):
+                self.s.update("tasks", t["id"], reminded=1); d = datetime.fromisoformat(t["due"]); due.append(("Aufgabe: " + t["title"], d, True, "", d + timedelta(days=1)))
+        if due and self.s.get("remind", True):
+            self.reminder.emit(due)
+        moved = extras.auto_archive(self.s)
+        if moved:
+            self.changed.emit(); self.progress.emit(f"{len(moved)} alte Nachricht(en) archiviert"); self.push_soon()
+        if time.time() > self.next_feeds:
+            self.next_feeds = time.time() + 3600; self.feeds()
+        if time.time() > self.next_ics:
+            self.next_ics = time.time() + 3600; self.fetch_calendars()
+
+    def feeds(self, then=None):
+        rs = self.s.all("SELECT * FROM feeds") if not self.offline else []
+
+        def work(_):
+            new = []
+            for r in rs:
+                if self.stop.is_set():
+                    break
+                try:
+                    new += extras.store_feed(self.s, r["id"], extras.parse_feed(net.http(r["url"]))[1])
+                except Exception as e:
+                    self.s.update("feeds", r["id"], error=net.friendly(e)[:300])
+            return new
+        if rs:
+            self.bg(work, lambda n: (n and self.changed.emit(), then and then()))
+
+    def fetch_calendars(self, only=None):
+        for c in self.s.all("SELECT * FROM calendars WHERE kind='ics'") if not self.offline else ():
+            if only and c["id"] != only:
+                continue
+
+            def work(_, c=c):
+                t = net.http(c["url"]).decode("utf-8", "replace")
+                if "BEGIN:VCALENDAR" not in t:
+                    raise ValueError("Unter dieser Adresse liegt kein Kalender.")
+                evs = [e for e in ical.parse_ics(t)[1] if not e.get("cancelled")]; from .ui_cal import FIELDS; self.s.db.execute("BEGIN IMMEDIATE")
+                try:
+                    self.s.run("DELETE FROM events WHERE calendar_id=?", c["id"])
+                    for e in evs:
+                        d = {k: e[k] for k in FIELDS if k in e}; d.update(calendar_id=c["id"], exdates=json.dumps(e["exdates"]), attendees=json.dumps(e["attendees"]), reminder=-1); self.s.insert("events", **d)
+                    self.s.update("calendars", c["id"], error=""); self.s.db.execute("COMMIT")
+                except BaseException:
+                    self.s.db.execute("ROLLBACK"); raise
+            self.bg(work, lambda _: self.calendars.emit(True), lambda e, c=c: (self.s.update("calendars", c["id"], error=net.friendly(e)), self.calendars.emit(True)))
+
+    def shutdown(self):
+        self.stop.set(); self.gstop.set(); [e.set() for e in self.run.values()]; [t.stop() for t in (self.t_sync, self.t_out, self.t_min, self.t_push, self.t_goog, self.t_gsoon)]; end = time.time() + 5
+        for t in self.threads:
+            t.join(max(0, end - time.time()))
+
+
+class Main(QMainWindow):
+    def __init__(self, store):
+        super().__init__(); self.store, self.composers, self.tempdirs, self.quitting = store, set(), [], False; self.last_window, self.voice, self._sp, self.reminders = None, extras.Voice(), (None, None), None; self.setWindowTitle(APP); self.setWindowIcon(app_icon()); self.resize(1240, 780); self.engine = Engine(store); w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0); self.setCentralWidget(w)
+        rail = QWidget(); rail.setObjectName("rail"); rv = QVBoxLayout(rail); rv.setContentsMargins(0, 8, 0, 8); rv.setSpacing(0); h.addWidget(rail); self.stack = QStackedWidget(); h.addWidget(self.stack, 1); self.side = X.TaskBar(self); self.side.setVisible(store.get("taskbar", False)); h.addWidget(self.side); self.sb_btn = QToolButton(); self.sb_btn.hide(); self.statusBar().addPermanentWidget(self.sb_btn)
+        self.mail, self.cal, self.people, self.tasks, self.notes = MailPage(self), CalendarPage(self), PeoplePage(self), TasksPage(self), NotesPage(self); self.nav = []
+        for i, (ic, t, p) in enumerate((("mail", "E-Mail", self.mail), ("calendar", "Kalender", self.cal), ("people", "Kontakte", self.people), ("task", "Aufgaben", self.tasks), ("note", "Notizen", self.notes))):
+            self.stack.addWidget(p); b = button(ic, f"{t} (Strg+{i + 1})", lambda i=i: self.go(i)); b.setCheckable(True); b.setIconSize(QSize(22, 22)); b.setShortcut(f"Ctrl+{i + 1}"); rv.addWidget(b); self.nav.append(b); b._ic = ic
+        rv.addStretch(); self.b_sync = button("sync", "Senden und empfangen (F9)", self.sync_now); self.b_sync.setShortcut("F9"); self.b_set = button("settings", "Einstellungen (Strg+,)", self.settings); self.b_set.setShortcut("Ctrl+,")
+        for b in (self.b_sync, self.b_set):
+            b.setIconSize(QSize(22, 22)); rv.addWidget(b)
+        m = QMenu(self.b_sync); m.addAction("Alle Ordner senden und empfangen", self.sync_now); m.addAction("Nur senden", self.send_only); m.addAction("Alle abbrechen", lambda: self.engine.cancel()); m.addAction("Status anzeigen …", self.sync_status); m.addAction("RSS-Feeds …", lambda: X.FeedDialog(self).exec()); m.addSeparator(); self.a_off = m.addAction("Offline arbeiten"); self.a_off.setCheckable(True); self.a_off.setChecked(self.engine.offline); self.a_off.toggled.connect(self.set_offline); self.b_sync.setMenu(m); self.b_sync.setPopupMode(QToolButton.DelayedPopup)
+        self.addAction(action(self, "Neue Nachricht", None, self.new_thing, "Ctrl+N")); self.addAction(action(self, "Beenden", None, self.quit, "Ctrl+Shift+Q"))
+        for k, f in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1), ("Ctrl+0", 0)):
+            self.addAction(action(self, "Zoom", None, lambda f=f: self.mail.reader.view.set_zoom(self.mail.reader.view.zoom * f if f else 1), k))
+        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(), self); tm = QMenu(self); tm.addAction("Öffnen", self.show_up); tm.addAction("Neue E-Mail", lambda: self.compose()); tm.addAction("Abrufen", self.sync_now); tm.addSeparator(); tm.addAction("Beenden", self.quit); self.tray.setContextMenu(tm); self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and self.show_up()); self.tray.messageClicked.connect(self.show_up); self.tray.show()
+        self.go(store.get("module", 0)); self.update_badge(); self.side.refresh(); self.t_side = QTimer(self, interval=60000); self.t_side.timeout.connect(lambda: (self.side.refresh(), self.reminders and self.reminders.tick())); self.t_side.start()
+        if store.get("geometry"):
+            from PySide6.QtCore import QByteArray
+            self.restoreGeometry(QByteArray.fromHex(store.get("geometry").encode()))
+        QApplication.instance().styleHints().colorSchemeChanged.connect(lambda *_: self.store.get("theme", "system") == "system" and self.retheme())
+
+    def go(self, i):
+        self.stack.setCurrentIndex(i); self.store.set("module", i); [b.setChecked(k == i) for k, b in enumerate(self.nav)]
+
+    def say(self, t):
+        self.statusBar().showMessage(t, 15000)
+
+    def refresh(self):
+        self.mail.build_tree(); self.mail.reload(); self.update_badge(); self.side.refresh()
+
+    def update_badge(self):
+        n = self.mail.unread; self.setWindowTitle(f"{APP} ({n})" if n else APP)
+        if self.tray:
+            self.tray.setIcon(app_icon(n)); self.tray.setToolTip(f"{APP}: {n} ungelesen")
+
+    def new_thing(self):
+        [self.compose, self.cal.new_event, self.people.new, self.tasks.edit, self.notes.new][self.stack.currentIndex()]()
+
+    def show_up(self):
+        self.showNormal() if self.isMinimized() else self.show(); self.raise_(); self.activateWindow()
+
+    def sync_now(self):
+        if self.engine.offline:
+            self.say("Offline-Modus ist an. Lange auf die Schaltfläche drücken, um ihn auszuschalten."); return
+        if not self.store.one("SELECT 1 FROM accounts WHERE kind='imap'") and not self.store.get("google_accounts"):
+            self.settings("Konten"); return
+        self.say("Wird abgerufen …"); self.engine.google(); self.engine.sync(); self.engine.fetch_calendars()
+
+    def send_only(self):
+        self.engine.force = True; self.engine.outbox(); self.say("Offline: Es wird nichts gesendet." if self.engine.offline else "Postausgang wird gesendet")
+
+    def sync_status(self):
+        X.SyncStatus(self).show()
+
+    def show_reminders(self):
+        self.reminders = self.reminders or X.RemindWindow(self); self.reminders.show(); self.reminders.raise_()
+
+    def close_windows(self):
+        [w.close() for w in list(self.composers)]; [w.close() for w in self.findChildren(QDialog) if w.isVisible()]
+
+    def speller(self):
+        """Gemeinsame Prüfung für alle Schreibfenster; None, wenn aus oder nicht installiert."""
+        have = extras.dictionaries() if self.store.get("spell", True) else []; want = self.store.get("spell_langs") or [x for x in ("de_DE", "en_US") if x in have] or have[:1]; k = ",".join(x for x in want if x in have)
+        if self._sp[0] != k:
+            self._sp[1] and self._sp[1].close(); self._sp = (k, extras.Speller(k, self.store.get("user_words", [])) if k else None)
+        return self._sp[1] if self._sp[1] and self._sp[1].p else None
+
+    def learn(self, w):
+        self.store.set("user_words", sorted(set(self.store.get("user_words", [])) | {w})); self._sp[1] and self._sp[1].extra.add(w.lower())
+
+    def read_aloud(self, text):
+        if self.voice.stop():
+            return
+        if not self.voice.say(text[:100000], self.store.get("voice_lang", "de")):
+            tell(self, "Vorlesen", "Dafür wird das Paket espeak-ng gebraucht:\nsudo pacman -S espeak-ng")
+
+    def set_offline(self, on):
+        self.engine.offline = on; self.store.set("offline", on); self.say("Offline. Änderungen werden später übertragen." if on else "Wieder online"); on or (self.engine.sync(), self.engine.google())
+
+    def settings(self, page="Allgemein"):
+        Settings(self, page).exec(); self.mail.refresh()
+
+    def apply_settings(self):
+        self.retheme(); self.mail.apply_prefs(); self.mail.reload(); self.engine.interval(); self.cal.load_cals(); self.cal.refresh(); self.tasks.refresh(); self.people.refresh(); self.side.setVisible(self.store.get("taskbar", False)); self.side.refresh()
+
+    def retheme(self):
+        f = QApplication.instance().property("base_font"); n = self.store.get("font_size", 0)
+        if f:
+            f = type(f)(f); f.setPointSize(n) if n else None; QApplication.instance().setFont(f)
+        apply_theme(self.store.get("theme", "system"))
+        for w in self.findChildren(QToolButton):
+            if getattr(w, "_ic", None):
+                w.setIcon(icon(w._ic))
+        for a in self.findChildren(QAction):
+            if getattr(a, "_ic", None):
+                a.setIcon(icon(a._ic))
+        self.mail.build_tree(); self.mail.reader.mid and self.mail.reader.show_message(self.mail.reader.mid, self.mail.reader.c)
+
+    # Schreiben
+    def compose(self, **kw):
+        k = self.mail.current; a = self.store.get("default_acc") or None
+        if k and k[0] == "folder" and not (a and self.store.get("always_default_acc", False)):
+            r = self.store.one("SELECT a.id FROM accounts a JOIN folders f ON f.account_id=a.id WHERE f.id=? AND a.kind='imap'", k[1]); a = r[0] if r else a
+        self.opened(Compose(self, a, **kw))
+
+    def opened(self, w):
+        self.composers.add(w); self.last_window = w; w.show(); w.raise_(); w.activateWindow()
+
+    def open_reply(self, mid, mode, c=None):
+        self.opened(reply_window(self, mid, mode, c))
+
+    def address_book(self):
+        if not self.store.get("autocomplete", True):
+            return []
+        out = [r["name"] for r in self.store.all("SELECT name FROM lists")]
+        for r in self.store.all("SELECT name,emails FROM contacts ORDER BY favorite DESC,name"):
+            out += [mu.formataddr_u((r["name"], e)) for e in json.loads(r["emails"])]
+        seen = {a.lower() for x in out for _, a in mu.split_addresses(x)}
+        for r in self.store.all("SELECT sender_name,sender,MAX(date) d FROM messages WHERE sender!='' AND date>? AND sender NOT LIKE 'feed@%' GROUP BY sender ORDER BY d DESC LIMIT 800", self.store.get("ac_since", 0)):
+            if r["sender"] not in seen and "noreply" not in r["sender"] and "no-reply" not in r["sender"]:
+                out.append(mu.formataddr_u((r["sender_name"], r["sender"])))
+        return out
+
+    def expand_lists(self, e):
+        ls = {r["name"].lower(): json.loads(r["members"]) for r in self.store.all("SELECT * FROM lists")}
+        ps = [p.strip() for p in re.split(r'[,;](?=(?:[^"]*"[^"]*")*[^"]*$)', e.text()) if p.strip()]
+        if any(p.lower() in ls for p in ps):
+            e.setText(", ".join(x for p in ps for x in ls.get(p.lower(), [p])))
+        if self.store.get("resolve_names", True) and any("@" not in p for p in ps):
+            cs = [(c["name"].lower(), c["first"].lower(), c["last"].lower(), mu.formataddr_u((c["name"], json.loads(c["emails"])[0]))) for c in self.store.all("SELECT * FROM contacts") if json.loads(c["emails"])]; out = []
+            for p in (p.strip() for p in re.split(r'[,;](?=(?:[^"]*"[^"]*")*[^"]*$)', e.text()) if p.strip()):
+                hit = list(dict.fromkeys(c[3] for c in cs if p.lower() in c[:3])) if "@" not in p else []; out.append(hit[0] if len(hit) == 1 else p)
+            e.setText(", ".join(out))
+
+    def enqueue(self, acc, msg, rcpts):
+        self.store.insert("outbox", account_id=acc["id"], raw=msg.as_bytes(), sender=acc["email"], rcpts=json.dumps(rcpts), subject=mu.hdr(msg, "Subject"), send_at=int(time.time())); self.mail.build_tree(); self.say("Wird gesendet …")
+
+    def queued(self, at):
+        self.mail.build_tree(); o = self.store.one("SELECT * FROM outbox ORDER BY id DESC"); n = self.store.get("undo_seconds", 10)
+        if at:
+            self.say(f"Geplant für {datetime.fromtimestamp(at):%d.%m.%Y, %H:%M} Uhr"); return
+        self.say("Wird gesendet …" if not self.engine.offline else "Offline: Die Nachricht wartet im Postausgang.")
+        if n and not self.engine.offline:
+            b = self.sb_btn; b.setText("Senden rückgängig machen"); b.show()
+            try:
+                b.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            b.clicked.connect(lambda: (b.hide(), self.unsend(o["id"]))); QTimer.singleShot(n * 1000, b.hide)
+
+    def unsend(self, i):
+        self.store.db.execute("BEGIN IMMEDIATE"); o = self.store.one("SELECT * FROM outbox WHERE id=? AND status!='sendet'", i); self.store.run("DELETE FROM outbox WHERE id=? AND status!='sendet'", i); self.store.db.execute("COMMIT")
+        if not o:
+            self.say("Zu spät: Die Nachricht ist schon unterwegs."); return
+        raw = bytes(o["raw"]); m = mu.parse(raw); c = mu.Content(m)
+        if c.encrypted or c.signed:
+            tell(self, "Nachricht zurückgeholt", "Die Nachricht wurde nicht gesendet. Signierte oder verschlüsselte Nachrichten öffnen sich ohne die PGP-Optionen; bitte vor dem Senden neu wählen.")
+        if c.encrypted and o["draft_id"] and self.store.one("SELECT 1 FROM messages WHERE id=?", o["draft_id"]):
+            return self.open_reply(o["draft_id"], "draft")
+        if c.encrypted:
+            from . import pgp
+            try:
+                out, _, _ = pgp.decrypt(raw, ""); c = mu.Content(mu.parse(out))
+            except pgp.PGPError as e:
+                tell(self, "Nachricht zurückgeholt", f"Der Text lässt sich nicht wieder öffnen: {e}", True); return
+        self.opened(Compose(self, o["account_id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), mu.hdr(m, "Subject"), attachments=[(a["name"], a["type"], a["data"]) for a in c.attachments if a["name"] != "signature.asc"], body_html=c.html, body_text=c.text, draft_id=o["draft_id"], reply_to=o["reply_to"], headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References"))))
+        self.mail.build_tree(); self.composers and [setattr(w, "dirty", True) for w in self.composers]
+
+    def show_outbox(self):
+        d = QDialog(self); d.setWindowTitle("Postausgang"); d.resize(640, 380); v = QVBoxLayout(d); l = QListWidget(); l.setWordWrap(True); v.addWidget(l); r = QHBoxLayout(); v.addLayout(r)
+
+        def fill():
+            l.clear()
+            for o in self.store.all("SELECT * FROM outbox ORDER BY send_at"):
+                t = f"{o['subject']}  →  {', '.join(json.loads(o['rcpts']))}\n" + (o["error"] if o["status"] == "Fehler" else f"{'Wird gesendet' if o['status'] == 'sendet' else 'Senden am'} {datetime.fromtimestamp(o['send_at']):%d.%m.%Y, %H:%M}"); i = QListWidgetItem(t); i.setData(Qt.UserRole, o["id"]); l.addItem(i)
+        cur = lambda: l.currentItem().data(Qt.UserRole) if l.currentItem() else 0
+
+        def dele():
+            if cur() and ask(d, "Löschen", "Diese Nachricht verwerfen, ohne sie zu senden?", "Verwerfen", danger=True):
+                self.store.run("DELETE FROM outbox WHERE id=? AND status!='sendet'", cur()); fill()
+        for t, f in (("Jetzt senden", lambda: (self.store.run("UPDATE outbox SET status='wartet',error='',send_at=? WHERE id=? AND status!='sendet'", int(time.time()), cur()), fill())), ("Bearbeiten", lambda: cur() and (d.accept(), self.unsend(l.currentItem().data(Qt.UserRole)))), ("Verwerfen …", dele)):
+            b = QPushButton(t); b.clicked.connect(lambda _=0, f=f: f()); r.addWidget(b)
+        r.addStretch(); fill(); l.setCurrentRow(0); d.exec(); self.mail.current and self.mail.select_key(self.mail.current, True); self.mail.build_tree()
+
+    # Querverbindungen
+    def show_message(self, mid):
+        f = self.store.one("SELECT folder_id FROM messages WHERE id=?", mid); self.go(0); self.mail.select_key(["folder", f[0]]); t = self.store.one("SELECT thread FROM messages WHERE id=?", mid)[0]; self.mail.model.open.add(t); self.mail.reload(); self.mail.go(mid)
+
+    def text_of(self, mid):
+        r = self.store.one("SELECT * FROM messages WHERE id=?", mid); return r, mu.Content(mu.parse(self.store.raw(mid))).body_text()[:8000]
+
+    def event_from_mail(self, mid, **kw):
+        r, t = self.text_of(mid); self.go(1); self.cal.new_event(summary=r["subject"], description=t, **kw)
+
+    def task_from_mail(self, mid):
+        r, t = self.text_of(mid); self.tasks.edit(None, r["subject"], f"Von {r['sender_name'] or r['sender']}\n\n{t[:2000]}", mid)
+
+    def contact_from_mail(self, mid):
+        r = self.store.one("SELECT * FROM messages WHERE id=?", mid); n = (r["sender_name"] or "").split(); self.people.new(name=r["sender_name"], first=" ".join(n[:-1]), last=n[-1] if n else "", emails=json.dumps([r["sender"]]))
+
+    def rule_from_mail(self, mid):
+        r = self.store.one("SELECT * FROM messages WHERE id=?", mid)
+        if RuleDialog(self, None, [{"field": "from", "op": "contains", "value": r["sender"]}]).exec() and ask(self, "Regel anwenden", "Die Regeln auch auf vorhandene Nachrichten im Posteingang anwenden?", "Anwenden", "Nur auf neue"):
+            rules.apply(self.store, [x[0] for x in self.store.all("SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='inbox' AND m.deleted=0")]); self.mail.changed()
+
+    # Hinweise
+    def notify(self, title, text):
+        if self.tray:
+            self.tray.showMessage(title, text, app_icon(), 10000)
+        elif shutil.which("notify-send"):
+            import subprocess
+            subprocess.Popen(["notify-send", "-a", APP, "-i", "zugpost", "--", title, text], stderr=subprocess.DEVNULL)
+
+    def arrived(self, ids):
+        self.cal.auto_answer(ids); al = self.store.get("alerts", [])
+        if al:
+            self.store.set("alerts", []); ms = [m for m in (self.store.one("SELECT * FROM messages WHERE id=?", i) for i in al) if m]; self.remind([(f"{m['sender_name'] or m['sender']}: {m['subject']}", datetime.fromtimestamp(m["date"]), False, "Hinweis einer Regel") for m in ms]) if ms else None
+        if self.store.get("sound", False) and any(self.store.one("SELECT 1 FROM messages WHERE id=? AND seen=0 AND deleted=0", i) for i in ids):
+            extras.play("message-new-instant")
+        if self.store.get("notify", True):
+            ms = [m for m in (self.store.one("SELECT * FROM messages WHERE id=? AND seen=0 AND deleted=0", i) for i in ids) if m]
+            if len(ms) == 1:
+                self.notify(ms[0]["sender_name"] or ms[0]["sender"], ms[0]["subject"])
+            elif ms:
+                self.notify(f"{len(ms)} neue Nachrichten", ", ".join(dict.fromkeys(m["sender_name"] or m["sender"] for m in ms[:5])))
+
+    last_fail = {}
+
+    def failure(self, name, text):
+        self.say(f"{name}: {text.splitlines()[0]}")
+        if "nicht gesendet" in text or "Nicht zugestellt" in text or (("nmeld" in text or "Passwort" in text) and self.last_fail.get(name) != text):
+            tell(self, name, text, True)
+        self.last_fail[name] = text
+
+    def remind(self, due):
+        t = "\n".join(f"{s}: " + (f"{a:%d.%m.}" if ad else f"{a:%H:%M} Uhr") + (f", {l}" if l else "") for s, a, ad, l, *_ in due); self.notify("Erinnerung", t); self.reminders = self.reminders or X.RemindWindow(self); self.reminders.add(due); self.store.get("remind_sound", False) and extras.play("alarm-clock-elapsed")
+
+    # Daten
+    def busy(self, text, fn, ok):
+        self.say(text); background(self.store, fn, lambda r: (self.refresh(), tell(self, APP, ok(r))), lambda e: tell(self, APP, f"Fehlgeschlagen: {e}", True))
+
+    def backup(self):
+        f, _ = QFileDialog.getSaveFileName(self, "Sicherung", os.path.expanduser(f"~/Zugpost-{datetime.now():%Y-%m-%d}.tar.gz"))
+        if f:
+            self.busy("Sicherung läuft …", lambda _: self.store.backup(f), lambda _: "Die Sicherung ist fertig.")
+
+    def restore(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", os.path.expanduser("~"), "Sicherung (*.tar.gz)")
+        if f and ask(self, "Sicherung zurückspielen", "Der aktuelle Stand wird ersetzt und Zugpost danach beendet. Der bisherige Ordner bleibt als Kopie erhalten.", "Zurückspielen", danger=True):
+            self.engine.shutdown(); self.store.close()
+            try:
+                restore_backup(f, self.store.dir); tell(self, APP, "Fertig. Bitte Zugpost neu starten.")
+            except Exception as e:
+                tell(self, APP, f"Fehlgeschlagen: {e}", True)
+            self.quitting = True; os._exit(0)
+
+    def import_into(self, name, gen):
+        def work(_):
+            aid = self.store.one("SELECT id FROM accounts WHERE kind='local'")[0]; self.store.run("INSERT OR IGNORE INTO folders(account_id,path,name) VALUES(?,?,?)", aid, name, name); fid = self.store.one("SELECT id FROM folders WHERE account_id=? AND path=?", aid, name)[0]; n = 0
+            for raw, seen, fl in gen():
+                self.store.add_message(fid, raw, None, seen, fl); n += 1
+            return n
+        self.busy("Import läuft …", work, lambda n: f"{n} Nachricht(en) in „{name}“ importiert.")
+
+    def import_mail(self):
+        fs, _ = QFileDialog.getOpenFileNames(self, "Nachrichten", os.path.expanduser("~"), "Nachrichten (*.eml *.mbox *.mbx);;Alle Dateien (*)")
+
+        def gen():
+            import mailbox
+            for f in fs:
+                if f.lower().endswith(".eml"):
+                    yield open(f, "rb").read(), 1, 0
+                else:
+                    for m in mailbox.mbox(f, create=False):
+                        yield m.as_bytes(), int("R" in m.get_flags()), int("F" in m.get_flags())
+        if fs:
+            self.import_into("Import", gen)
+
+    def import_maildir(self):
+        d = QFileDialog.getExistingDirectory(self, "Maildir-Ordner", os.path.expanduser("~/.local/share/evolution/mail/local") if os.path.isdir(os.path.expanduser("~/.local/share/evolution/mail/local")) else os.path.expanduser("~"))
+
+        def gen():
+            for root, ds, fs in os.walk(d):
+                if os.path.basename(root) in ("cur", "new"):
+                    for f in sorted(fs):
+                        fl = f.partition(":2,")[2] or f.partition("!2,")[2]; yield open(os.path.join(root, f), "rb").read(), int("S" in fl), int("F" in fl)
+        if d:
+            self.import_into("Import " + (os.path.basename(d).lstrip(".") or "Maildir").replace("/", "-"), gen)
+
+    def import_pst(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Outlook-Datendatei", os.path.expanduser("~"), "Outlook-Daten (*.pst)")
+
+        def work(_):
+            import tempfile
+            n, base = 0, "Outlook " + os.path.splitext(os.path.basename(f))[0]
+            with tempfile.TemporaryDirectory(prefix="zugpost-pst-") as t:
+                for name, raw in extras.pst_messages(f, t):
+                    fid = extras.local_folder(self.store, base if name == "." else f"{base}/{name}"); self.store.add_message(fid, raw, None, 1, 0); n += 1
+            return n
+        f and self.busy("Outlook-Datei wird gelesen …", work, lambda n: f"{n} Nachricht(en) importiert. Kalender und Kontakte bitte in Outlook als .ics und .csv speichern und getrennt importieren.")
+
+    def quit(self):
+        self.quitting = True; self.close()
+
+    def closeEvent(self, e):
+        if self.tray and self.store.get("tray", False) and not self.quitting:
+            self.hide(); e.ignore(); return
+        for w in list(self.composers):
+            if not w.close():
+                self.quitting = False; e.ignore(); return
+        n = self.store.one("SELECT COUNT(*) FROM outbox WHERE status='wartet'")[0]
+        if n and not ask(self, "Beenden", f"{n} Nachricht(en) warten noch auf den Versand und werden erst beim nächsten Start gesendet. Trotzdem beenden?", "Beenden"):
+            self.quitting = False; e.ignore(); return
+        self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
+        self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
+    signal.signal(signal.SIGINT, signal.SIG_DFL); QApplication.setDesktopFileName("zugpost"); app = QApplication(sys.argv[:1]); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    tr = QTranslator(app); QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany)); tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)) and app.installTranslator(tr); app.setProperty("base_font", app.font())
+    if a.demo:
+        import tempfile
+        from .demo import fill
+        d = tempfile.mkdtemp(prefix="zugpost-demo-"); s = Store(d); fill(s)
+    else:
+        s = Store(); lock = QLockFile(str(s.dir / "lock")); lock.setStaleLockTime(0)
+        if not lock.tryLock(200):
+            tell(None, APP, "Zugpost läuft bereits."); return 1
+    n = s.get("font_size", 0)
+    if n:
+        f = app.font(); f.setPointSize(n); app.setFont(f)
+    apply_theme(s.get("theme", "system")); w = Main(s); w.show()
+    if not a.demo:
+        w.engine.start()
+        if not s.one("SELECT 1 FROM accounts WHERE kind='imap'"):
+            QTimer.singleShot(300, lambda: AccountDialog(w).exec() and (w.mail.refresh(), w.engine.sync()))
+    else:
+        w.engine.offline = True
+    if a.mailto and a.mailto.startswith("mailto:"):
+        from PySide6.QtCore import QUrl
+        QTimer.singleShot(500, lambda: w.mail.reader.open_link(QUrl(a.mailto)))
+    r = app.exec(); s.close()
+    if a.demo:
+        shutil.rmtree(d, ignore_errors=True)
+    return r

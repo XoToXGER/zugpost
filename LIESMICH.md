@@ -1,0 +1,159 @@
+# Zugpost 0.3
+
+E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und Arch Linux.
+
+## Installieren
+
+```
+sudo pacman -S --needed base-devel
+tar xf zugpost-0.3.0.tar.gz
+cd zugpost-0.3.0
+makepkg -si
+```
+
+`makepkg` holt fehlende Pakete aus den normalen Quellen und installiert Zugpost. Bitte ohne `sudo` aufrufen. Danach steht Zugpost im Startmenü.
+
+Für Rechtschreibprüfung, Vorlesen, Töne und den Import von Outlook-Dateien:
+
+```
+sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
+```
+
+**Umstieg von 0.2:** einfach genauso installieren. Zugpost ergänzt die vorhandene Datenbank beim ersten Start. Erstelle vorher eine Sicherung (Einstellungen > Daten).
+
+Erst ansehen, ohne Konto und ohne deine Daten anzufassen: `zugpost --demo`
+
+Entfernen: `sudo pacman -R zugpost`. Deine Daten bleiben unter `~/.local/share/zugpost`.
+
+## Konto einrichten
+
+Beim ersten Start fragt Zugpost nach Name, Adresse und Passwort und füllt die Server für viele Anbieter selbst aus.
+
+| Anbieter | Was du brauchst |
+| --- | --- |
+| GMX, WEB.DE | IMAP im Webpostfach einschalten |
+| Gmail | App-Passwort (Google-Konto, Bestätigung in zwei Schritten muss an sein) |
+| iCloud | app-spezifisches Passwort |
+| Outlook.com, live.de, Microsoft 365 | eigene Client-ID, siehe unten |
+| andere | IMAP- und SMTP-Server des Anbieters |
+
+Behalte dein bisheriges Programm parallel, bis du Zugpost einige Zeit geprüft hast. IMAP-Nachrichten bleiben auf dem Server; Löschen und Verschieben wirkt aber auch dort.
+
+### Google
+
+1. Im Google-Konto unter Sicherheit die Bestätigung in zwei Schritten einschalten.
+2. Unter https://myaccount.google.com/apppasswords ein App-Passwort erstellen.
+3. In Zugpost die Gmail-Adresse und das App-Passwort eintragen, nicht das normale Passwort.
+
+Zum Archivieren legt Zugpost in Gmail das Label „Archive“ an.
+
+### Microsoft-Konten (outlook.de, live.de, Hotmail, Microsoft 365)
+
+Microsoft erlaubt keine Anmeldung per Passwort oder App-Passwort. Ein Programm muss bei Microsoft registriert sein, und Zugpost hat keine zentrale Registrierung. Du legst sie einmal selbst an; sie gilt für alle deine Microsoft-Konten.
+
+**Vorher bedenken:** Seit 2024 geht das bei privaten Konten nur noch mit einem eigenen Azure-Verzeichnis. Dafür verlangt Microsoft beim Anlegen des kostenlosen Azure-Kontos üblicherweise eine Kreditkarte. Wer das nicht möchte, nutzt für diese Konten besser Thunderbird oder Evolution.
+
+1. Auf outlook.com je Konto: Einstellungen > E-Mail > Weiterleitung und IMAP, dort IMAP einschalten.
+2. Kostenloses Azure-Konto anlegen: https://azure.microsoft.com/free
+3. https://entra.microsoft.com öffnen, „App-Registrierungen“, „Neue Registrierung“.
+4. Kontotyp: Organisationen und persönliche Microsoft-Konten. Keine Umleitungsadresse.
+5. Unter „Authentifizierung“ öffentliche Clientflüsse zulassen.
+6. Unter „API-Berechtigungen“ delegiert hinzufügen: IMAP.AccessAsUser.All, SMTP.Send, offline_access.
+7. Die Anwendungs-ID (Client) in Zugpost eintragen und dem angezeigten Code folgen. Beim zweiten Konto ist die ID schon ausgefüllt.
+
+Meldest du mehrere Konten an, nimm für jedes ein privates Browserfenster, sonst wird leicht das falsche verbunden. Die Menüs können bei Microsoft anders heißen. Dieser Weg ist gebaut, aber noch nicht mit einem echten Microsoft-Konto getestet.
+
+### Google Kalender lesen und bearbeiten
+
+Google verlangt dafür eine eigene Anmeldung über den Browser; das App-Passwort gilt nur für E-Mail. Du brauchst einmalig eine eigene Client-Datei von Google. In Zugpost: Kalender > … > Google-Kalender verbinden. Dort sind die Seiten verlinkt.
+
+1. **Projekt:** Bei Google Cloud anmelden, ein Projekt anlegen (Name egal), die „Google Calendar API“ einschalten.
+2. **Anmeldung einrichten:** App-Name „Zugpost“, deine Adresse als Kontakt, Zielgruppe „Extern“. Danach unter „Zielgruppe“ auf „App veröffentlichen“. Eine Prüfung durch Google musst du nicht beantragen.
+3. **Client:** „Client erstellen“, Typ „Desktop-App“, die JSON-Datei herunterladen.
+4. In Zugpost „Datei wählen und verbinden“ und im Browser anmelden. Google warnt vor einer nicht geprüften App. Das ist deine eigene: „Erweitert“, dann fortfahren. **Beide Häkchen** für den Kalender setzen.
+
+Lässt sich die App nicht veröffentlichen, trage dich unter „Zielgruppe“ als Testnutzer ein. Dann musst du dich alle 7 Tage neu anmelden; deine Änderungen bleiben dabei gespeichert.
+
+Die heruntergeladene JSON-Datei kannst du danach löschen. Zugpost legt die Zugangsdaten im Schlüsselbund ab. Teile die Datei mit niemandem.
+
+**So läuft der Abgleich**
+
+- Eigene Änderungen gehen nach etwa 2 Sekunden zu Google, Änderungen von dort kommen alle 2 Minuten oder mit F9.
+- Links unten im Kalender siehst du, ob alles übertragen ist. Offline Geändertes wird später nachgeholt.
+- Ändern beide Seiten verschiedene Angaben, werden sie zusammengeführt. Bei derselben Angabe zeigt Zugpost einen Konflikt, und du entscheidest.
+- Serien: einzelne Termine, „ab hier“ und ganze Serie.
+- Einladungen und Absagen verschickt Google selbst.
+- Nur lesbar sind fremde Kalender ohne Schreibrecht, fremde Einladungen (Zusagen geht per Rechtsklick) sowie besondere Einträge wie Geburtstage oder Fokuszeiten.
+- Zusätzliche Erinnerungen per Popup, Termine mit mehreren Wiederholungsregeln und Google-Aufgaben kann Zugpost nicht bearbeiten.
+
+Sichere deinen Google-Kalender vor dem ersten Verbinden: calendar.google.com > Einstellungen > Importieren und exportieren > Exportieren.
+
+### Outlook-Kalender ansehen
+
+Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kalender veröffentlichen > ICS-Link. In Zugpost über „Internetkalender abonnieren“ einfügen. Wer den Link kennt, kann deine Termine lesen.
+
+## Aus Outlook übernehmen
+
+- Nachrichten: in Outlook als `.pst` exportieren, in Zugpost Einstellungen > Daten > Outlook-Datei importieren (braucht `libpst`)
+- Kontakte: in Outlook als CSV exportieren, in Zugpost Kontakte > Importieren
+- Kalender: in Outlook als `.ics` speichern, in Zugpost Kalender > … > Importieren
+
+## Aus Evolution übernehmen
+
+- Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
+- Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
+- Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.3: Funktionen aus dem klassischen Outlook
+
+| Bereich | Neu |
+| --- | --- |
+| Nachrichten | QuickSteps mit Tastenkürzel, Aufräumen von Unterhaltungen, Nachverfolgung mit Fälligkeit und Erinnerung, Antwort mit Besprechung, als Anlage weiterleiten, Kopieren, Speichern als PDF, HTML oder Text, Vorlesen, Lesemodus |
+| Schreiben | Rechtschreibprüfung, mehrere Signaturen, Zitierweise wählbar, Adressbuch, Vertraulichkeit, Ablaufdatum, andere Antwortadresse, Übermittlungsbestätigung, Vorgaben für neue Nachrichten |
+| Senden und Empfangen | Nur senden, alles abbrechen, Status, nicht sofort senden, automatische Antworten bei Abwesenheit |
+| Ordner | verschieben, kopieren, Eigenschaften, Postfachgröße, Archivieren alter Nachrichten von Hand oder automatisch, Suchordner bearbeiten, RSS-Feeds |
+| Ansicht | anpassbare Symbolleiste, Gruppen für jede Sortierung, 3 Vorschauzeilen, mehr Spalten, Aufgabenleiste, Ansicht zurücksetzen |
+| Suche | Suchbereich, Treffer hervorgehoben, Papierkorb einbeziehen |
+| Kalender | Planungsansicht, Feiertage je Bundesland und Österreich, andere Zeit vorschlagen, Termine früher beenden, dritte Zeitzone, Link für Online-Besprechungen, Einladungen automatisch beantworten |
+| Kontakte, Aufgaben | CSV-Import, Prüfung auf doppelte Kontakte, Sortierung, Erinnerung an fällige Aufgaben, Farben, Aufgabe per E-Mail |
+
+Gut zu wissen:
+
+- Automatische Antworten, Regeln und automatisches Archivieren arbeiten nur, solange Zugpost läuft.
+- Fälligkeiten, Kategorien und QuickSteps liegen nur auf diesem Rechner. Die Kennzeichnung selbst steht auch auf dem Server.
+- Aufräumen und Archivieren verschieben Nachrichten auch auf dem Server.
+
+**Bewusst weggelassen:** Teams, OneNote, Viva, Copilot, OneDrive, LinkedIn und COM-Add-Ins, weil sie zu Microsoft-Programmen gehören. Exchange-Funktionen wie Abstimmungen, Rückruf, Raumsuche und fremde Postfächer, weil sie einen Exchange-Server brauchen. Übersetzen, weil dafür dein Text an einen fremden Dienst ginge. Außerdem Posteingang mit Relevanz, Formulare, Barrierefreiheitsprüfung, andere Kalendersysteme und Sonderzeichen-Kodierungen.
+
+## Was drin ist
+
+**E-Mail:** mehrere Konten, gemeinsamer Posteingang, Offline-Kopie, Unterhaltungen, Regeln, Suchordner, Suchsprache (`von:ana hat:anhang ist:ungelesen vor:24.12.2026`), Kategorien, Kennzeichnen, Anheften, Zurückstellen, Aufräumen, Ignorieren, Blockieren, Favoriten, Ordnerfarben, Vorlagen, Signaturen, geplantes Senden, Senden rückgängig, Lesebestätigung, Wichtigkeit, PGP signieren und verschlüsseln, Drucken, `.eml`- und `.mbox`-Export.
+
+**Ansicht:** Lesebereich rechts, unten oder aus, Zeilenabstand, 0 bis 3 Vorschauzeilen, Liste oder Spalten, Schriftgröße, hell und dunkel.
+
+**Kalender:** Tag, 3 Tage, Arbeitswoche, Woche, Monat, Liste, mehrere Kalender, Serien mit Ausnahmen, Erinnerungen, Verschieben mit der Maus, Einladungen senden und beantworten, Konflikthinweis, Internetkalender, Geburtstage, Kalenderwochen, zweite Zeitzone, `.ics`-Import und -Export.
+
+**Dazu:** Kontakte mit Listen und vCard, Aufgaben, Notizen, Sicherung und Wiederherstellung.
+
+## Was fehlt
+
+- Abgleich des Kalenders mit Nextcloud, iCloud oder Outlook und Abgleich von Kontakten. Mit Google Kalender geht es.
+- POP3, S/MIME, LDAP, Seriendruck, freigegebene Postfächer
+- Regeln laufen nur, während Zugpost offen ist, nicht auf dem Server.
+- Microsoft-eigene Dienste wie Teams, Copilot, Exchange-Raumsuche oder Nachrichtenrückruf
+
+## Sicherheit
+
+- Passwörter liegen im Schlüsselbund des Systems (KWallet, GNOME-Schlüsselbund), nie in der Datenbank.
+- Nachrichten liegen unverschlüsselt in `~/.local/share/zugpost`, nur für dein Benutzerkonto lesbar.
+- Externe Bilder sind blockiert, Skripte in Mails abgeschaltet, Server-Zertifikate werden immer geprüft.
+
+## Tastatur
+
+Strg+1 bis 5 Bereiche · Strg+N Neu · Strg+R Antworten · Strg+Umschalt+R Allen antworten · Strg+Umschalt+F Weiterleiten · Strg+Eingabe Senden · Entf Löschen · Rücktaste Archivieren · Strg+Z Rückgängig · Strg+Q Gelesen/ungelesen · Strg+G Kennzeichnen · Strg+E Suchen · F9 Abrufen · F7 Rechtschreibung · Strg+Umschalt+1 bis 9 QuickSteps. Die ganze Liste steht unter Einstellungen > Hilfe.
+
+## Tests
+
+`python -m unittest discover tests`. Die Server- und Oberflächentests brauchen zusätzlich `pymap` und `aiosmtpd`.
+
+Lizenz: GPL-3.0-or-later

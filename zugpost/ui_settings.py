@@ -1,0 +1,414 @@
+import json, os, time, webbrowser
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from . import APP, VERSION, extras, mailutil as mu, net, rules, ui_extra as X
+from .ui_common import *
+from .ui_misc import boxes
+
+SEC = [("ssl", "SSL/TLS"), ("starttls", "STARTTLS"), ("none", "Keine (nur eigener Rechner)")]
+
+
+class AccountDialog(QDialog):
+    def __init__(self, main, acc=None):
+        super().__init__(main); self.main, self.s, self.acc = main, main.store, dict(acc) if acc else {}; a = self.acc; self.setWindowTitle("Konto bearbeiten" if acc else "E-Mail-Konto hinzufügen"); self.resize(560, 560); v = QVBoxLayout(self); f = QFormLayout(); v.addLayout(f); self.w = {}
+        L = lambda k, t, ph="", d="": (self.w.__setitem__(k, QLineEdit(str(a.get(k) or d), placeholderText=ph)), f.addRow(t, self.w[k]))
+        L("realname", "Dein Name"); L("email", "E-Mail-Adresse", "name@example.org"); self.w["email"].editingFinished.connect(self.guess); self.auth = combo([("password", "Passwort oder App-Passwort"), ("microsoft", "Microsoft-Anmeldung (OAuth)")], a.get("auth", "password")); f.addRow("Anmeldung", self.auth); self.pw = QLineEdit(echoMode=QLineEdit.Password); self.pw.setPlaceholderText("unverändert lassen" if acc else ""); f.addRow("Passwort", self.pw)
+        last = self.s.one("SELECT oauth_client FROM accounts WHERE oauth_client!='' LIMIT 1"); self.client = QLineEdit(a.get("oauth_client") or (last[0] if last else ""), placeholderText="Anwendungs-ID aus Microsoft Entra, siehe Anleitung"); f.addRow("Client-ID", self.client); self.hint = label("", "dim", True); self.hint.setTextInteractionFlags(Qt.TextSelectableByMouse); f.addRow("", self.hint); self.auth.currentIndexChanged.connect(self.show_auth)
+        self.srv = {}
+        for p, t, d in (("imap", "Posteingang (IMAP)", 993), ("smtp", "Postausgang (SMTP)", 465)):
+            h = QHBoxLayout(); x = self.srv[p] = (QLineEdit(a.get(p + "_host") or ""), QSpinBox(minimum=1, maximum=65535, value=a.get(p + "_port") or d), combo(SEC, a.get(p + "_sec", "ssl"))); h.addWidget(x[0], 1); h.addWidget(x[1]); h.addWidget(x[2]); f.addRow(t, h)
+        L("username", "Benutzername", "meist die E-Mail-Adresse"); L("name", "Kontoname"); self.days = combo([(30, "1 Monat"), (90, "3 Monate"), (365, "1 Jahr"), (0, "Alles")], a.get("sync_days", 90)); f.addRow("Nachrichten laden", self.days); self.sent = QCheckBox("Gesendete Nachrichten im Ordner „Gesendet“ ablegen"); self.sent.setChecked(bool(a.get("save_sent", 1))); f.addRow("", self.sent)
+        self.sig = QPlainTextEdit(a.get("signature", "")); self.sig.setMaximumHeight(90); f.addRow("Signatur", self.sig); self.msg = label("", wrap=True); v.addWidget(self.msg); self.bb = boxes(self, "Prüfen und speichern"); v.addWidget(self.bb); self.show_auth()
+
+    def show_auth(self, *_):
+        ms = self.auth.currentData() == "microsoft"; self.pw.setEnabled(not ms); self.client.setVisible(ms); d = self.w["email"].text().split("@")[-1].lower()
+        f = self.layout().itemAt(0).layout(); f.labelForField(self.client).setVisible(ms)
+        self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Du brauchst einmalig eine eigene Client-ID, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else "Google verlangt hier ein App-Passwort (Google-Konto > Sicherheit > Bestätigung in zwei Schritten)." if "gmail" in d or "googlemail" in d else "iCloud verlangt ein app-spezifisches Passwort." if d in ("icloud.com", "me.com") else "Bei GMX und WEB.DE muss der IMAP-Zugriff in den Einstellungen des Postfachs eingeschaltet sein." if d in ("gmx.de", "gmx.net", "web.de") else "")
+
+    def guess(self):
+        e = self.w["email"].text().strip()
+        if not mu.valid_address(e) or self.srv["imap"][0].text():
+            return
+        self.w["username"].setText(self.w["username"].text() or e); self.w["name"].setText(self.w["name"].text() or e); self.msg.setText("Servereinstellungen werden gesucht …")
+
+        def done(r):
+            self.msg.setText("Servereinstellungen vorausgefüllt. Bitte kurz prüfen."); 
+            for i, p in ((0, "imap"), (3, "smtp")):
+                self.srv[p][0].setText(r[i]); self.srv[p][1].setValue(r[i + 1]); pick(self.srv[p][2], r[i + 2])
+            if "outlook" in r[0] or "office365" in r[0]:
+                pick(self.auth, "microsoft"); self.sent.setChecked(False)
+            if "gmail" in r[0]:
+                self.sent.setChecked(False)
+            self.show_auth()
+        background(self.s, lambda _: net.discover(e), done, lambda x: self.msg.setText("Nichts gefunden. Bitte die Server von Hand eintragen."))
+
+    def accept(self):
+        g = lambda k: self.w[k].text().strip(); d = dict(self.acc, kind="imap", email=g("email"), realname=g("realname"), username=g("username") or g("email"), name=g("name") or g("email"), auth=self.auth.currentData(), oauth_client=self.client.text().strip(), sync_days=self.days.currentData(), save_sent=int(self.sent.isChecked()), signature=self.sig.toPlainText().strip())
+        for p in ("imap", "smtp"):
+            d[p + "_host"], d[p + "_port"], d[p + "_sec"] = self.srv[p][0].text().strip(), self.srv[p][1].value(), self.srv[p][2].currentData()
+        if not mu.valid_address(d["email"]) or not d["imap_host"] or not d["smtp_host"]:
+            self.msg.setText("Bitte E-Mail-Adresse und beide Server ausfüllen."); return
+        tid = d.get("id") or "neu"; d["id"] = tid; self.pend = d
+        if d["auth"] == "microsoft":
+            if not d["oauth_client"]:
+                self.msg.setText("Bitte die Client-ID eintragen."); return
+            if not net.secret_get(f"oauth-{tid}") or d["oauth_client"] != self.acc.get("oauth_client"):
+                self.ms_login(); return
+        elif self.pw.text():
+            self.old = net.secret_get(f"pw-{tid}"); net._memory[f"pw-{tid}"] = self.pw.text().replace(" ", "") if "gmail" in d["imap_host"] else self.pw.text()
+        elif not self.acc:
+            self.msg.setText("Bitte das Passwort eintragen."); return
+        self.check()
+
+    def ms_login(self):
+        self.msg.setText("Anmeldung wird vorbereitet …")
+
+        def started(r):
+            self.msg.setText(f"Öffne {r['verification_uri']} und gib dort den Code {r['user_code']} ein. Melde dich dabei mit {self.pend['email']} an. Ist im Browser schon ein anderes Microsoft-Konto angemeldet, nimm ein privates Fenster. Zugpost wartet auf die Bestätigung."); self.msg.setTextInteractionFlags(Qt.TextSelectableByMouse); QApplication.clipboard().setText(r["user_code"]); webbrowser.open(r["verification_uri"]); end = time.time() + int(r.get("expires_in", 900)); cl = self.pend["oauth_client"]
+
+            def wait(_):
+                while time.time() < end and not self.closed:
+                    time.sleep(int(r.get("interval", 5)) + 1); t = net.ms_poll(cl, r["device_code"])
+                    if t:
+                        return t
+                raise net.AuthError("Die Anmeldung wurde nicht rechtzeitig bestätigt.")
+            background(self.s, wait, lambda t: (net._memory.__setitem__(f"oauth-{self.pend['id']}", t), self.check()), self.failed)
+        background(self.s, lambda _: net.ms_start(self.pend["oauth_client"]), started, self.failed)
+    closed = False
+
+    def done(self, r):
+        self.closed = True; super().done(r)
+        if not r:
+            net._memory.pop("pw-neu", None); net._memory.pop("oauth-neu", None)
+            if self.acc and self.pw.text() and getattr(self, "old", None):
+                net._memory[f"pw-{self.acc['id']}"] = self.old
+
+    def failed(self, e):
+        self.bb.setEnabled(True); self.msg.setText(net.friendly(e))
+
+    def check(self):
+        self.bb.setEnabled(False); self.msg.setText("Verbindung wird geprüft …"); d = self.pend; net._tokens.pop(d["id"], None)
+
+        def t(_):
+            c = net.imap_connect(d); c.logout(); net.smtp_connect(d).quit()
+
+        def good(_):
+            i = d.pop("id"); new = i == "neu"
+            if new:
+                i = self.s.insert("accounts", **d)
+            else:
+                self.s.update("accounts", i, **d)
+            stored = True
+            for k in ("pw", "oauth"):
+                v = net._memory.pop(f"{k}-neu", None) if new else net._memory.get(f"{k}-{i}")
+                if v:
+                    stored = net.secret_set(f"{k}-{i}", v) and stored
+            if not stored:
+                tell(self, "Schlüsselbund", "Das Passwort konnte nicht im System-Schlüsselbund gespeichert werden und gilt nur bis zum Beenden. Richte KWallet oder GNOME-Schlüsselbund ein, damit Zugpost es sich merkt.", True)
+            QDialog.accept(self)
+        background(self.s, t, good, self.failed)
+
+
+class RuleDialog(QDialog):
+    def __init__(self, main, r=None, conds=None):
+        super().__init__(main); self.main, self.s, self.r = main, main.store, r; self.setWindowTitle("Regel"); self.resize(640, 420); v = QVBoxLayout(self); self.name = QLineEdit(r["name"] if r else "", placeholderText="Name der Regel"); v.addWidget(self.name); h = QHBoxLayout(); h.addWidget(label("Wenn")); self.every = combo([(1, "alle Bedingungen zutreffen"), (0, "mindestens eine Bedingung zutrifft")], r["match_all"] if r else 1); h.addWidget(self.every); h.addStretch(); v.addLayout(h); self.cl = QVBoxLayout(); v.addLayout(self.cl); v.addWidget(button("plus", "Bedingung hinzufügen", self.cond, "Bedingung")); v.addWidget(label("Dann")); self.al = QVBoxLayout(); v.addLayout(self.al); v.addWidget(button("plus", "Aktion hinzufügen", self.act, "Aktion")); v.addStretch(); self.err = label("", wrap=True); v.addWidget(self.err); v.addWidget(boxes(self)); self.cs, self.as_ = [], []
+        for c in (json.loads(r["conditions"]) if r else conds or [{}]):
+            self.cond(c)
+        for a in (json.loads(r["actions"]) if r else [{}]):
+            self.act(a)
+
+    def row(self, lay, ws, store):
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); [h.addWidget(x, 1 if isinstance(x, QLineEdit) else 0) for x in ws]; h.addStretch(); x = button("delete", "Entfernen"); h.addWidget(x); store.append(ws); lay.addWidget(w); x.clicked.connect(lambda: (store.remove(ws), w.deleteLater()))
+
+    def cond(self, c=None):
+        c = c or {}; f = combo(list(rules.FIELDS.items()), c.get("field", "from")); o = combo(list(rules.OPS.items()), c.get("op", "contains")); t = QLineEdit(str(c.get("value", ""))); f.currentIndexChanged.connect(lambda: (o.setVisible(f.currentData() not in ("att", "size", "important")), t.setVisible(f.currentData() not in ("att", "important")))); self.row(self.cl, [f, o, t], self.cs); f.currentIndexChanged.emit(0)
+
+    def act(self, a=None):
+        a = a or {}; d = combo(list(rules.ACTIONS.items()), a.get("do", "move")); fo = combo([(str(f["id"]), f"{f['an']}: {f['name']}") for f in self.s.all("SELECT f.id,f.name,a.name an FROM folders f JOIN accounts a ON a.id=f.account_id WHERE f.selectable=1 AND f.role!='all' ORDER BY a.position,a.id,f.name")], str(a.get("value"))); ca = combo([(n, n) for n in self.main.mail.cats], a.get("value")); d.currentIndexChanged.connect(lambda: (fo.setVisible(d.currentData() in ("move", "copy")), ca.setVisible(d.currentData() == "category"))); self.row(self.al, [d, fo, ca], self.as_); d.currentIndexChanged.emit(0)
+
+    def accept(self):
+        cs = [{"field": f.currentData(), "op": "gt" if f.currentData() == "size" else o.currentData(), "value": t.text().strip()} for f, o, t in self.cs]; ac = [{"do": d.currentData(), **({"value": fo.currentData()} if d.currentData() in ("move", "copy") else {"value": ca.currentData()} if d.currentData() == "category" else {})} for d, fo, ca in self.as_]
+        if not cs or not ac or any(c["field"] not in ("att", "important") and not c["value"] for c in cs):
+            self.err.setText("Bitte mindestens eine Bedingung und eine Aktion vollständig ausfüllen."); return
+        for c in cs:
+            if c["op"] == "regex":
+                import re
+                try:
+                    re.compile(c["value"])
+                except re.error:
+                    self.err.setText("Das Suchmuster ist ungültig."); return
+        kw = dict(name=self.name.text().strip() or f"{rules.FIELDS[cs[0]['field']]}: {cs[0]['value']}", match_all=self.every.currentData(), conditions=json.dumps(cs), actions=json.dumps(ac)); self.s.update("rules", self.r["id"], **kw) if self.r else self.s.insert("rules", **kw); super().accept()
+
+
+class Settings(QDialog):
+    def __init__(self, main, page="Allgemein"):
+        super().__init__(main); self.main, self.s = main, main.store; self.setWindowTitle("Einstellungen"); self.resize(900, 640); h = QHBoxLayout(); v = QVBoxLayout(self); v.addLayout(h, 1); self.nav = QListWidget(); self.nav.setFixedWidth(170); self.nav.setSpacing(4); h.addWidget(self.nav); self.st = QStackedWidget(); h.addWidget(self.st, 1)
+        for n, f in (("Allgemein", self.general), ("Ansicht", self.view), ("Symbolleiste", self.toolbar), ("Schreiben", self.writing), ("Rechtschreibung", self.spelling), ("Signaturen", self.signatures), ("Kalender", self.calendar), ("Kontakte und Aufgaben", self.people), ("Erinnerungen", self.reminding), ("Suchen", self.searching), ("Konten", self.accounts), ("Abwesenheit", self.away), ("Regeln", self.rules), ("QuickSteps", self.steps), ("Aufräumen", self.cleaning), ("Kategorien", self.cats), ("Vorlagen", self.templates), ("Blockiert", self.blocked), ("Daten", self.data), ("Hilfe", self.help)):
+            w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(18, 10, 18, 10); l.addWidget(label(n, "h1")); f(l); sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QScrollArea.NoFrame); sc.setWidget(w); self.st.addWidget(sc); self.nav.addItem(n)
+        self.nav.currentRowChanged.connect(self.st.setCurrentIndex); self.nav.setCurrentRow(next(i for i in range(self.nav.count()) if self.nav.item(i).text() == page)); c = QPushButton("Schließen"); c.clicked.connect(self.accept); r = QHBoxLayout(); r.addStretch(); r.addWidget(c); v.addLayout(r)
+
+    def ch(self, f, key, text, default):
+        c = QCheckBox(text); c.setChecked(bool(self.s.get(key, default))); c.toggled.connect(lambda x: (self.s.set(key, x), self.live())); f.addRow("", c)
+
+    def co(self, f, key, text, pairs, default):
+        c = combo(pairs, self.s.get(key, default)); c.currentIndexChanged.connect(lambda: (self.s.set(key, c.currentData()), self.live())); f.addRow(text, c)
+
+    def tx(self, f, key, text, default="", ph=""):
+        e = QLineEdit(self.s.get(key, default), placeholderText=ph); e.editingFinished.connect(lambda: (self.s.set(key, e.text().strip()), self.live())); f.addRow(text, e); return e
+
+    def farbe(self, f, key, text, default):
+        b = QPushButton()
+
+        def show():
+            px = QPixmap(14, 14); px.fill(QColor(self.s.get(key) or default)); b.setIcon(QIcon(px)); b.setText("Ändern …" if self.s.get(key) else "Standard")
+
+        def go():
+            c = QColorDialog.getColor(QColor(self.s.get(key) or default), self)
+            if c.isValid():
+                self.s.set(key, c.name()); show(); self.live()
+        b.clicked.connect(go); b.setMaximumWidth(140); show(); f.addRow(text, b)
+
+    def part(self, f, text):
+        l = label(text); q = l.font(); q.setBold(True); l.setFont(q); l.setContentsMargins(0, 10, 0, 2); f.addRow(l)
+
+    def live(self):
+        self.main.apply_settings()
+
+    def form(self, l):
+        f = QFormLayout(); l.addLayout(f); l.addStretch(); return f
+
+    def general(self, l):
+        f = self.form(l); self.co(f, "interval", "Neue Nachrichten abrufen", [(1, "jede Minute"), (5, "alle 5 Minuten"), (15, "alle 15 Minuten"), (60, "stündlich"), (0, "nur von Hand")], 5); self.co(f, "mark_read", "Als gelesen markieren", [(0, "sofort"), (2, "nach 2 Sekunden"), (5, "nach 5 Sekunden"), (-1, "nur von Hand")], 2); self.co(f, "start_folder", "Beim Start öffnen", [("last", "Zuletzt geöffneter Ordner"), ("inbox", "Alle Posteingänge")], "last"); self.co(f, "after_move", "Nach Löschen oder Verschieben", [("next", "nächste Nachricht öffnen"), ("list", "zurück zur Liste")], "next"); self.ch(f, "notify", "Bei neuen Nachrichten benachrichtigen", True); self.ch(f, "sound", "Bei neuen Nachrichten einen Ton abspielen", False); self.ch(f, "confirm_delete", "Vor dem endgültigen Löschen nachfragen", True); self.ch(f, "read_on_delete", "Gelöschte Nachrichten als gelesen markieren", False); self.ch(f, "empty_on_quit", "Papierkörbe beim Beenden leeren (auf dem Server beim nächsten Abgleich)", False); self.co(f, "receipt_policy", "Lesebestätigungen an andere", [("ask", "jedes Mal fragen"), ("never", "nie senden"), ("always", "immer senden")], "ask"); self.co(f, "voice_lang", "Sprache beim Vorlesen", [("de", "Deutsch"), ("en", "Englisch"), ("fr", "Französisch"), ("es", "Spanisch"), ("it", "Italienisch"), ("tr", "Türkisch"), ("pl", "Polnisch")], "de"); self.ch(f, "tray", "Beim Schließen im Infobereich weiterlaufen", False); self.ch(f, "remote_images", "Externe Bilder immer laden (Absender können das Öffnen erkennen)", False)
+
+    def view(self, l):
+        f = self.form(l); self.co(f, "theme", "Design", [("system", "Wie das System"), ("light", "Hell"), ("dark", "Dunkel")], "system"); self.co(f, "pane", "Lesebereich", [("right", "Rechts"), ("bottom", "Unten"), ("off", "Aus")], "right"); self.co(f, "density", "Zeilenabstand", [("tight", "Eng"), ("normal", "Normal"), ("roomy", "Weit")], "normal"); self.co(f, "columns", "Nachrichtenliste", [(False, "Mehrzeilig"), (True, "Tabelle mit Spalten")], False); self.co(f, "preview", "Vorschautext", [(0, "Aus"), (1, "1 Zeile"), (2, "2 Zeilen"), (3, "3 Zeilen")], 1); self.co(f, "font_size", "Schriftgröße der Oberfläche", [(0, "Standard"), (9, "9 pt"), (10, "10 pt"), (11, "11 pt"), (12, "12 pt"), (14, "14 pt")], 0); self.ch(f, "threads", "Nach Unterhaltung gruppieren", True); self.ch(f, "groups", "Nachrichten in Gruppen anzeigen, zum Beispiel nach Tagen", True); self.ch(f, "avatars", "Kürzel der Absender anzeigen", True); self.ch(f, "tint_flagged", "Gekennzeichnete Nachrichten farbig hinterlegen", False); self.ch(f, "folder_pane", "Ordnerbereich anzeigen", True); self.ch(f, "taskbar", "Aufgabenleiste mit Kalender, Terminen und Aufgaben anzeigen", False); b = QPushButton("Ansicht zurücksetzen"); b.setMaximumWidth(200); b.clicked.connect(lambda: (self.main.mail.reset_view(), self.accept())); f.addRow("", b)
+
+    def writing(self, l):
+        f = self.form(l); self.co(f, "undo_seconds", "Senden rückgängig machen", [(0, "Aus"), (5, "5 Sekunden"), (10, "10 Sekunden"), (30, "30 Sekunden"), (60, "1 Minute")], 10); c = QFontComboBox(); c.setCurrentFont(self.s.get("compose_font") or c.currentFont()); c.activated.connect(lambda: self.s.set("compose_font", c.currentFont().family())); f.addRow("Schriftart", c); self.co(f, "compose_size", "Schriftgröße", [(x, f"{x} pt") for x in (9, 10, 11, 12, 14)], 11); Q = [("indent", "Text eingerückt einfügen"), ("include", "Text einfügen"), ("prefix", "Mit > vor jeder Zeile"), ("attach", "Als Anlage anfügen"), ("none", "Nicht einfügen")]
+        self.co(f, "quote_reply", "Beim Antworten", Q, "indent"); self.co(f, "quote_forward", "Beim Weiterleiten", [Q[1], Q[2], Q[3]], "include"); self.co(f, "autosave", "Entwürfe automatisch speichern", [(0, "Aus"), (10, "alle 10 Sekunden"), (30, "alle 30 Sekunden"), (180, "alle 3 Minuten")], 30); self.co(f, "default_acc", "Standardkonto", [(0, "Erstes Konto")] + [(a["id"], a["email"]) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id")], 0); self.ch(f, "always_default_acc", "Neue Nachrichten immer mit dem Standardkonto schreiben", False)
+        self.part(f, "Vorgaben für neue Nachrichten"); self.ch(f, "compose_plain", "Nur Text statt HTML senden", False); self.co(f, "def_importance", "Wichtigkeit", [(0, "Normal"), (1, "Hoch"), (-1, "Niedrig")], 0); self.co(f, "def_sensitivity", "Vertraulichkeit", X.MessageOptions.SENS, ""); self.ch(f, "def_receipt", "Lesebestätigung anfordern", False); self.ch(f, "def_dsn", "Übermittlungsbestätigung anfordern", False)
+        self.part(f, "Senden und Eingeben"); self.ch(f, "send_now", "Sofort senden, sonst erst beim nächsten Abruf", True); self.ch(f, "ctrl_enter", "Mit Strg+Eingabe senden", True); self.ch(f, "check_att", "Warnen, wenn ein erwähnter Anhang fehlt", True); self.ch(f, "paste_plain", "Immer nur Text einfügen, ohne Formatierung", False); self.ch(f, "resolve_names", "Namen beim Senden durch die Adresse aus den Kontakten ersetzen", True); self.ch(f, "autocomplete", "Adressen beim Eintippen vorschlagen", True); b = QPushButton("Gemerkte Adressen vergessen"); b.setToolTip("Vorgeschlagen werden danach nur noch Kontakte und neue Absender"); b.setMaximumWidth(260); b.clicked.connect(lambda: (self.s.set("ac_since", int(time.time())), b.setText("Erledigt"))); f.addRow("", b)
+
+    def spelling(self, l):
+        have = extras.dictionaries(); f = self.form(l)
+        if not have:
+            f.addRow(label("Es ist kein Wörterbuch installiert. So kommt die Prüfung dazu:\nsudo pacman -S hunspell hunspell-de hunspell-en_us", "dim", True))
+        self.ch(f, "spell", "Rechtschreibung beim Schreiben prüfen", True); self.ch(f, "spell_before", "Vor jedem Senden prüfen", False); w = QListWidget(); w.setMaximumHeight(130); on = self.s.get("spell_langs") or [x for x in ("de_DE", "en_US") if x in have]
+        for x in have:
+            i = QListWidgetItem(x); i.setCheckState(Qt.Checked if x in on else Qt.Unchecked); w.addItem(i)
+        w.itemChanged.connect(lambda _: self.s.set("spell_langs", [w.item(k).text() for k in range(w.count()) if w.item(k).checkState() == Qt.Checked])); f.addRow("Wörterbücher", w); u = QPlainTextEdit("\n".join(self.s.get("user_words", []))); u.setPlaceholderText("Ein Wort je Zeile"); f.addRow("Eigene Wörter", u)
+
+        def save():
+            ws = sorted({x.strip() for x in u.toPlainText().splitlines() if x.strip()}); self.s.set("user_words", ws); sp = self.main.speller(); sp and setattr(sp, "extra", {x.lower() for x in ws})
+        u.textChanged.connect(save); f.addRow(label("Zitierter Text, Adressen und Links werden nicht geprüft.", "dim", True))
+
+    def signatures(self, l):
+        g = lambda: dict(self.s.get("signatures", {})); l.addWidget(label("Jedes Konto hat eine eigene Signatur (Einstellungen > Konten). Hier legst du weitere an und bestimmst, welche wann erscheint.", "dim", True)); w = self.listpage(l, [("Neu …", lambda: new()), ("Löschen", lambda: dele())]); e = QPlainTextEdit(); e.setMaximumHeight(110); l.addWidget(e); f = QFormLayout(); l.addLayout(f)
+
+        def fill(sel=None):
+            self.fill(w, [(n, n, None) for n in sorted(g())]); [w.setCurrentRow(k) for k in range(w.count()) if w.item(k).text() == sel]; e.setEnabled(bool(self.cur(w)))
+            while f.rowCount():
+                f.removeRow(0)
+            for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id"):
+                r = QHBoxLayout()
+                for k, t in enumerate(("Neue Nachricht:", "Antwort und Weiterleitung:")):
+                    c = combo([("acc", "Signatur des Kontos"), ("none", "Keine")] + [("n:" + n, n) for n in sorted(g())], (self.s.get("sig_use", {}).get(str(a["id"])) or ["acc", "acc"])[k]); c.currentIndexChanged.connect(lambda _, a=a["id"], k=k, c=c: use(a, k, c.currentData())); r.addWidget(label(t)); r.addWidget(c, 1)
+                f.addRow(a["name"], r)
+
+        def use(a, k, v):
+            x = self.s.get("sig_use", {}); y = x.get(str(a)) or ["acc", "acc"]; y[k] = v; x[str(a)] = y; self.s.set("sig_use", x)
+
+        def new():
+            n, ok = QInputDialog.getText(self, "Signatur", "Name:"); n = n.strip()
+            if ok and n:
+                x = g(); x.setdefault(n, ""); self.s.set("signatures", x); fill(n); e.setFocus()
+
+        def dele():
+            n = self.cur(w); x = g()
+            if n:
+                x.pop(n, None); self.s.set("signatures", x); u = self.s.get("sig_use", {}); [u.update({k: ["acc" if z == "n:" + n else z for z in v]}) for k, v in u.items()]; self.s.set("sig_use", u); fill()
+
+        def pickd(*_):
+            e.blockSignals(True); e.setPlainText(g().get(self.cur(w), "")); e.blockSignals(False); e.setEnabled(bool(self.cur(w)))
+
+        def edit():
+            n = self.cur(w)
+            if n:
+                x = g(); x[n] = e.toPlainText(); self.s.set("signatures", x)
+        w.currentItemChanged.connect(pickd); e.textChanged.connect(edit); fill()
+
+    def toolbar(self, l):
+        from .ui_mail import TOOLBAR
+        m = self.main.mail; names = {k: a.text() for k, a in m.tools.items() if k[0] != "_"}; l.addWidget(label("Haken setzen, um eine Schaltfläche zu zeigen; mit der Maus ziehen, um die Reihenfolge zu ändern.", "dim", True)); w = QListWidget(); w.setDragDropMode(QListWidget.InternalMove); l.addWidget(w, 1); r = QHBoxLayout(); l.addLayout(r); c = QCheckBox("Beschriftungen anzeigen"); c.setChecked(self.s.get("toolbar_labels", False)); r.addWidget(c); r.addStretch(); b = QPushButton("Zurücksetzen"); r.addWidget(b)
+
+        def fill():
+            on = [k for k in self.s.get("toolbar", TOOLBAR) if k in names]; w.blockSignals(True); w.clear()
+            for k in on + [k for k in names if k not in on]:
+                i = QListWidgetItem(names[k]); i.setData(Qt.UserRole, k); i.setCheckState(Qt.Checked if k in on else Qt.Unchecked); w.addItem(i)
+            w.blockSignals(False)
+        save = lambda *_: (self.s.set("toolbar", [w.item(k).data(Qt.UserRole) for k in range(w.count()) if w.item(k).checkState() == Qt.Checked]), m.fill_toolbar())
+        w.itemChanged.connect(save); w.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, save)); c.toggled.connect(lambda x: (self.s.set("toolbar_labels", x), m.fill_toolbar())); b.clicked.connect(lambda: (self.s.set("toolbar", TOOLBAR), fill(), m.fill_toolbar())); fill()
+
+    def people(self, l):
+        f = self.form(l); self.part(f, "Kontakte"); self.co(f, "name_order", "Namen anzeigen als", [("first", "Vorname Nachname"), ("last", "Nachname, Vorname")], "first"); self.co(f, "contact_sort", "Sortieren nach", [("name", "Anzeigename"), ("last", "Nachname"), ("org", "Firma")], "name"); self.ch(f, "contact_dupes", "Beim Anlegen auf doppelte Kontakte prüfen", True)
+        self.part(f, "Aufgaben"); self.ch(f, "task_remind", "An fällige Aufgaben erinnern", False); self.co(f, "task_hour", "Uhrzeit der Erinnerung", [(i, f"{i:02d}:00") for i in range(24)], 9); self.farbe(f, "color_over", "Farbe überfälliger Aufgaben", "#b8412f"); self.farbe(f, "color_done", "Farbe erledigter Aufgaben", "#78848a")
+
+    def reminding(self, l):
+        f = self.form(l); self.ch(f, "remind", "Erinnerungen anzeigen", True); self.ch(f, "remind_top", "Erinnerungsfenster vor allen anderen Fenstern", True); self.ch(f, "remind_sound", "Ton abspielen", False); self.ch(f, "remind_past", "Erinnerungen für vergangene Termine von selbst schließen", False)
+
+    def searching(self, l):
+        f = self.form(l); self.co(f, "search_scope", "Suchen in", [("all", "Alle Konten"), ("account", "Aktuelles Konto"), ("folder", "Aktueller Ordner"), ("tree", "Ordner mit Unterordnern")], "all"); self.ch(f, "search_trash", "Papierkorb und Junk einbeziehen", False); self.ch(f, "highlight", "Gefundene Wörter in der Nachricht hervorheben", True); f.addRow(label("Die Suche läuft auf diesem Rechner über alle geladenen Nachrichten. Wie weit zurück geladen wird, steht beim Konto unter „Nachrichten laden“.", "dim", True))
+
+    def away(self, l):
+        from PySide6.QtCore import QDateTime
+        from PySide6.QtWidgets import QDateTimeEdit
+        a = self.s.get("autoreply") or {}; f = self.form(l); f.addRow(label("Zugpost beantwortet Nachrichten nur, solange das Programm läuft. Für lange Abwesenheiten ist die Abwesenheitsnotiz auf der Webseite deines Anbieters sicherer; schalte nicht beide ein.", "dim", True)); on = QCheckBox("Automatische Antworten senden"); on.setChecked(bool(a.get("on"))); f.addRow("", on); T = lambda t: QDateTime.fromSecsSinceEpoch(t); ds = []
+        for k, t, d in (("from", "Von", QDateTime.currentDateTime()), ("to", "Bis", QDateTime.currentDateTime().addDays(7))):
+            c = QCheckBox(); c.setChecked(bool(a.get(k))); e = QDateTimeEdit(T(a[k]) if a.get(k) else d); e.setCalendarPopup(True); e.setDisplayFormat("dd.MM.yyyy HH:mm"); e.setEnabled(c.isChecked()); c.toggled.connect(e.setEnabled); r = QHBoxLayout(); r.addWidget(c); r.addWidget(e, 1); f.addRow(t, r); ds.append((k, c, e))
+        ct = QCheckBox("Nur Personen aus meinen Kontakten antworten"); ct.setChecked(bool(a.get("contacts"))); f.addRow("", ct); su = QLineEdit(a.get("subject", "Automatische Antwort")); f.addRow("Betreff", su); tx = QPlainTextEdit(a.get("text", "")); tx.setPlaceholderText("Vielen Dank für deine Nachricht. Ich bin bis … nicht erreichbar."); f.addRow("Text", tx); st = label("", "dim", True); f.addRow(st)
+
+        def save(*_):
+            o = self.s.get("autoreply") or {}; n = dict(o, on=on.isChecked(), contacts=ct.isChecked(), subject=su.text().strip(), text=tx.toPlainText()); [n.update({k: e.dateTime().toSecsSinceEpoch() if c.isChecked() else 0}) for k, c, e in ds]
+            if n["on"] and not o.get("on"):
+                n.update(since=int(time.time()), log={})
+            self.s.set("autoreply", n); st.setText("Bitte noch einen Text eintragen, vorher wird nichts gesendet." if n["on"] and not n["text"].strip() else "Eingeschaltet. Jede Person bekommt eine Antwort je Abwesenheit. Listen, Newsletter und automatische Nachrichten bekommen keine." if n["on"] else "Ausgeschaltet.")
+        [s.connect(save) for s in [on.toggled, ct.toggled, su.editingFinished, tx.textChanged] + [x for _, c, e in ds for x in (c.toggled, e.dateTimeChanged)]]; save()
+
+    def steps(self, l):
+        g = lambda: self.s.get("quicksteps", X.STEPS)
+
+        def put(x):
+            self.s.set("quicksteps", x); self.main.mail.bind_steps(); self.fill(w, [(k, q["name"] + (f"   ({q['key'].replace('Ctrl', 'Strg').replace('Shift', 'Umschalt')})" if q.get("key") else ""), None) for k, q in enumerate(x)])
+
+        def edit(new=False):
+            k = self.cur(w); x = g()
+            if new or k is not None:
+                d = X.StepDialog(self.main, None if new else x[k])
+                if d.exec():
+                    [q.update(key="") for i, q in enumerate(x) if d.r["key"] and q.get("key") == d.r["key"] and (new or i != k)]; x[k if not new else len(x):None if new else k + 1] = [d.r]; put(x)
+
+        def up():
+            k = self.cur(w); x = g()
+            if k:
+                x[k - 1], x[k] = x[k], x[k - 1]; put(x); w.setCurrentRow(k - 1)
+        l.addWidget(label("Ein QuickStep führt mehrere Aktionen mit einem Klick oder Tastenkürzel aus.", "dim", True)); w = self.listpage(l, [("Neu …", lambda: edit(True)), ("Bearbeiten …", edit), ("Nach oben", up), ("Löschen", lambda: self.cur(w) is not None and put([q for i, q in enumerate(g()) if i != self.cur(w)])), ("Zurücksetzen", lambda: put(X.STEPS))]); w.itemDoubleClicked.connect(lambda _: edit()); put(g())
+
+    def cleaning(self, l):
+        f = self.form(l); f.addRow(label("„Aufräumen“ verschiebt Nachrichten in den Papierkorb, deren Text vollständig in einer späteren Antwort steht. Nachrichten mit Anhang, Signatur oder Verschlüsselung bleiben immer.", "dim", True)); self.ch(f, "clean_keep_unread", "Ungelesene Nachrichten behalten", True); self.ch(f, "clean_keep_cat", "Kategorisierte Nachrichten behalten", True); self.ch(f, "clean_keep_flag", "Gekennzeichnete Nachrichten behalten", True)
+        self.part(f, "Archivieren"); self.co(f, "autoarchive", "Alte gelesene Nachrichten archivieren", [(0, "Aus"), (3, "nach 3 Monaten"), (6, "nach 6 Monaten"), (12, "nach 1 Jahr"), (24, "nach 2 Jahren")], 0); f.addRow(label("Gilt für die Posteingänge, einmal am Tag. Ziel ist der Archivordner desselben Kontos; auf dem Server wird nichts gelöscht.", "dim", True)); h = QHBoxLayout(); [h.addWidget(X.push(t, fn)) for t, fn in (("Von Hand archivieren …", lambda: (X.ArchiveDialog(self.main).exec(), self.main.mail.changed())), ("Postfachgröße …", lambda: X.SizeDialog(self.main).exec()))]; h.addStretch(); f.addRow(h)
+
+    def help(self, l):
+        t = X.table(["Taste", "Wirkung"], 1); t.setColumnWidth(0, 210); t.setRowCount(len(X.SHORTCUTS)); [t.setItem(r, c, X.QTableWidgetItem(x[c])) for r, x in enumerate(X.SHORTCUTS) for c in (0, 1)]; l.addWidget(t, 1); l.addWidget(label(f"{APP} {VERSION}. Die ausführliche Anleitung steht in der Datei LIESMICH, nach der Installation unter /usr/share/doc/zugpost.", "dim", True))
+
+    def calendar(self, l):
+        f = self.form(l); H = [(i, f"{i:02d}:00") for i in range(24)]; self.co(f, "first_day", "Woche beginnt am", [(0, "Montag"), (5, "Samstag"), (6, "Sonntag")], 0); self.co(f, "work_start", "Arbeitsbeginn", H, 8); self.co(f, "work_end", "Arbeitsende", H, 17); r = QHBoxLayout()
+        for i in range(7):
+            c = QCheckBox(DAYS[i][:2]); c.setChecked(i in self.s.get("work_days", [0, 1, 2, 3, 4])); c.toggled.connect(lambda on, i=i: (self.s.set("work_days", sorted(set(self.s.get("work_days", [0, 1, 2, 3, 4])) | {i} if on else set(self.s.get("work_days", [0, 1, 2, 3, 4])) - {i})), self.live())); r.addWidget(c)
+        f.addRow("Arbeitstage", r); self.co(f, "default_duration", "Standarddauer", [(x, f"{x} Minuten") for x in (15, 30, 45, 60, 90)], 30); from .ui_cal import REMIND; self.co(f, "default_reminder", "Standarderinnerung", REMIND, 15); from zoneinfo import available_timezones; Z = [("", "Keine")] + [(z, z) for z in sorted(available_timezones()) if "/" in z and not z.startswith(("Etc", "posix", "right"))]; self.co(f, "second_tz", "Zweite Zeitzone", Z, ""); self.tx(f, "second_tz_label", "Kürzel dazu", ph="bis 4 Zeichen, z. B. NY"); self.co(f, "third_tz", "Dritte Zeitzone", Z, ""); self.tx(f, "third_tz_label", "Kürzel dazu", ph="bis 4 Zeichen"); self.co(f, "holidays", "Feiertage", extras.STATES, ""); self.farbe(f, "color_holiday", "Farbe der Feiertage", "#7a6a9c"); self.ch(f, "week_numbers", "Kalenderwochen anzeigen", True); self.ch(f, "show_bell", "Glocke bei Terminen mit Erinnerung", True); self.part(f, "Besprechungen"); E = [(0, "Aus"), (5, "5 Minuten"), (10, "10 Minuten"), (15, "15 Minuten")]; self.co(f, "end_early_short", "Unter 1 Stunde früher beenden", E[:3], 0); self.co(f, "end_early_long", "Ab 1 Stunde früher beenden", E, 0); self.co(f, "auto_invites", "Einladungen aus meinen Kontakten", [("", "immer selbst beantworten"), ("accept", "annehmen, wenn Zeit frei ist"), ("decline", "annehmen, bei Überschneidung ablehnen")], ""); self.ch(f, "invite_delete", "Einladung nach dem Beantworten in den Papierkorb", False); self.ch(f, "keep_declined", "Abgelehnte Besprechungen im Kalender behalten", False); self.tx(f, "meet_base", "Adresse für Online-Besprechungen", "https://meet.jit.si/")
+
+    def listpage(self, l, buttons):
+        w = QListWidget(); l.addWidget(w, 1); r = QHBoxLayout(); l.addLayout(r)
+        for t, fn in buttons:
+            b = QPushButton(t); b.clicked.connect(lambda _=0, fn=fn: fn()); r.addWidget(b)
+        r.addStretch(); return w
+
+    def cur(self, w):
+        return w.currentItem().data(Qt.UserRole) if w.currentItem() else None
+
+    def fill(self, w, rows):
+        w.clear()
+        for k, t, c in rows:
+            i = QListWidgetItem(t); i.setData(Qt.UserRole, k); w.addItem(i)
+            if c:
+                px = QPixmap(14, 14); px.fill(QColor(c)); i.setIcon(QIcon(px))
+
+    def accounts(self, l):
+        def fill():
+            self.fill(w, [(a["id"], f"{a['name']}  ·  {a['imap_host']}", None) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' ORDER BY position,id")])
+
+        def edit(new=False):
+            a = None if new else self.s.one("SELECT * FROM accounts WHERE id=?", self.cur(w) or 0)
+            if (new or a) and AccountDialog(self.main, a).exec():
+                fill(); self.main.mail.refresh(); self.main.engine.sync()
+
+        def up():
+            i = self.cur(w); ids = [w.item(k).data(Qt.UserRole) for k in range(w.count())]
+            if i and ids.index(i):
+                k = ids.index(i); ids[k - 1], ids[k] = ids[k], ids[k - 1]; [self.s.update("accounts", x, position=n) for n, x in enumerate(ids)]; fill(); w.setCurrentRow(k - 1); self.main.mail.build_tree()
+
+        def rem():
+            i = self.cur(w)
+            if i and ask(self, "Konto entfernen", "Das Konto und die hier gespeicherten Kopien der Nachrichten entfernen? Auf dem Server bleibt alles erhalten. Noch nicht übertragene Änderungen und geplante Nachrichten gehen verloren.", "Entfernen", danger=True):
+                self.main.engine.remove_account(i); fill(); self.main.mail.select_key(["unified"]); self.main.mail.refresh()
+        w = self.listpage(l, [("Hinzufügen …", lambda: edit(True)), ("Bearbeiten …", edit), ("Nach oben", up), ("Entfernen …", rem)]); w.itemDoubleClicked.connect(lambda _: edit()); fill()
+
+    def rules(self, l):
+        def fill():
+            w.blockSignals(True); self.fill(w, [(r["id"], r["name"], None) for r in self.s.all("SELECT * FROM rules ORDER BY position,id")])
+            for k in range(w.count()):
+                w.item(k).setCheckState(Qt.Checked if self.s.one("SELECT enabled FROM rules WHERE id=?", w.item(k).data(Qt.UserRole))[0] else Qt.Unchecked)
+            w.blockSignals(False)
+
+        def edit(new=False):
+            r = None if new else self.s.one("SELECT * FROM rules WHERE id=?", self.cur(w) or 0)
+            if (new or r) and RuleDialog(self.main, r).exec():
+                fill()
+
+        def up():
+            ids = [w.item(k).data(Qt.UserRole) for k in range(w.count())]; i = self.cur(w)
+            if i and ids.index(i):
+                k = ids.index(i); ids[k - 1], ids[k] = ids[k], ids[k - 1]; [self.s.update("rules", x, position=n) for n, x in enumerate(ids)]; fill(); w.setCurrentRow(k - 1)
+
+        def exp():
+            f, _ = QFileDialog.getSaveFileName(self, "Regeln exportieren", os.path.expanduser("~/Zugpost-Regeln.json"))
+            if f:
+                fn = {str(x["id"]): x["name"] for x in self.s.all("SELECT * FROM folders")}; out = []
+                for r in self.s.all("SELECT * FROM rules ORDER BY position,id"):
+                    a = json.loads(r["actions"]); [x.update(folder=fn.get(str(x["value"]), "")) for x in a if x["do"] in ("move", "copy")]; out.append(dict(name=r["name"], match_all=r["match_all"], enabled=r["enabled"], conditions=json.loads(r["conditions"]), actions=a))
+                json.dump(out, open(f, "w"), ensure_ascii=False, indent=1)
+
+        def imp():
+            f, _ = QFileDialog.getOpenFileName(self, "Regeln importieren", os.path.expanduser("~"), "Regeln (*.json)")
+            try:
+                for r in json.load(open(f)) if f else ():
+                    for x in r["actions"]:
+                        if x["do"] in ("move", "copy"):
+                            z = self.s.one("SELECT id FROM folders WHERE name=? ORDER BY account_id", x.pop("folder", "")); x["value"] = str(z[0]) if z else None
+                    self.s.insert("rules", name=str(r["name"]), match_all=int(r["match_all"]), enabled=int(r["enabled"]), conditions=json.dumps(r["conditions"]), actions=json.dumps(r["actions"]))
+            except (ValueError, KeyError, TypeError):
+                tell(self, "Importieren", "Die Datei enthält keine Zugpost-Regeln.", True)
+            fill()
+        l.addWidget(label("Regeln laufen von oben nach unten auf neue Nachrichten im Posteingang.", "dim", True)); w = self.listpage(l, [("Hinzufügen …", lambda: edit(True)), ("Bearbeiten …", edit), ("Nach oben", up), ("Löschen", lambda: (self.s.run("DELETE FROM rules WHERE id=?", self.cur(w) or 0), fill())), ("Importieren …", imp), ("Exportieren …", exp)]); w.itemDoubleClicked.connect(lambda _: edit()); w.itemChanged.connect(lambda i: self.s.update("rules", i.data(Qt.UserRole), enabled=int(i.checkState() == Qt.Checked))); fill()
+
+    def cats(self, l):
+        fill = lambda: (self.fill(w, [(r["name"], r["name"], r["color"]) for r in self.s.all("SELECT * FROM categories")]), self.main.mail.refresh())
+
+        def add():
+            n, ok = QInputDialog.getText(self, "Kategorie", "Name:"); n = n.strip().replace(",", " ")
+            if ok and n:
+                c = QColorDialog.getColor(QColor("#2f7f77"), self); self.s.run("INSERT OR REPLACE INTO categories VALUES(?,?)", n, c.name() if c.isValid() else "#2f7f77"); fill()
+
+        def col():
+            n = self.cur(w); c = QColorDialog.getColor(parent=self) if n else None
+            if c and c.isValid():
+                self.s.run("UPDATE categories SET color=? WHERE name=?", c.name(), n); fill(); self.main.cal.refresh()
+        w = self.listpage(l, [("Hinzufügen …", add), ("Farbe …", col), ("Löschen", lambda: (self.s.run("DELETE FROM categories WHERE name=?", self.cur(w) or ""), fill()))]); self.fill(w, [(r["name"], r["name"], r["color"]) for r in self.s.all("SELECT * FROM categories")])
+
+    def templates(self, l):
+        fill = lambda: self.fill(w, [(r["id"], r["name"], None) for r in self.s.all("SELECT * FROM templates ORDER BY name")]); l.addWidget(label("Neue Vorlagen legst du im Schreibfenster an: Weitere Optionen > Als Vorlage speichern.", "dim", True)); w = self.listpage(l, [("Löschen", lambda: (self.s.run("DELETE FROM templates WHERE id=?", self.cur(w) or 0), fill()))]); fill()
+
+    def blocked(self, l):
+        fill = lambda: self.fill(w, [(a, a, None) for a in self.s.get("blocked", [])])
+
+        def add():
+            a, ok = QInputDialog.getText(self, "Blockieren", "Adresse oder @domain.de:"); a = a.strip().lower()
+            if ok and "@" in a:
+                self.s.set("blocked", sorted(set(self.s.get("blocked", []) + [a]))); fill()
+        w = self.listpage(l, [("Hinzufügen …", add), ("Freigeben", lambda: (self.s.set("blocked", [x for x in self.s.get("blocked", []) if x != self.cur(w)]), fill()))]); fill()
+
+    def data(self, l):
+        l.addWidget(label("Sicherungen enthalten alle Nachrichten im Klartext, aber keine Passwörter. Bewahre sie entsprechend sicher auf.", "dim", True))
+        for t, d, fn in (("Sicherung erstellen …", "Nachrichten, Kalender, Kontakte und Einstellungen in eine Datei schreiben", self.main.backup), ("Sicherung zurückspielen …", "Ersetzt den aktuellen Stand; der alte bleibt als Ordner erhalten", self.main.restore), ("Nachrichten importieren …", "Aus .eml- oder .mbox-Dateien in die lokalen Ordner", self.main.import_mail), ("Outlook-Datei importieren …", "Nachrichten aus einer .pst-Datei, braucht das Paket libpst", self.main.import_pst), ("RSS-Feeds …", "Nachrichtenseiten abonnieren und wie E-Mails lesen", lambda: X.FeedDialog(self.main).exec()), ("Maildir-Ordner importieren …", "Evolution legt lokale Mails unter ~/.local/share/evolution/mail/local ab", self.main.import_maildir)):
+            b = QPushButton(t); b.clicked.connect(lambda _=0, fn=fn: fn()); b.setMaximumWidth(280); l.addWidget(b); l.addWidget(label(d, "dim", True)); l.addSpacing(8)
+        l.addStretch(); l.addWidget(label(f"Speicherort: {self.s.dir}", "dim", True))
