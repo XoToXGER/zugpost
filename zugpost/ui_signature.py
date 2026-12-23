@@ -1,7 +1,7 @@
 """Signatur-Gestalter: Vorlagen, Logo oder Foto, Farben, Verknüpfungen, Live-Vorschau."""
 import base64, html as H, os, re
-from PySide6.QtCore import QMimeData, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPalette, QPixmap, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QTextEdit, QVBoxLayout, QWidget)
 from . import mailutil as mu, net, ui_insert as I
 from .ui_common import *
@@ -12,6 +12,13 @@ LABELS = {"short": dict(mail="E:", phone="T:", mobile="M:", web="W:", address="A
 FIELDS = [("greeting", "Grußformel", "Viele Grüße"), ("name", "Name", "Vor- und Nachname"), ("role", "Position", "z. B. Projektleitung, frei lassen für privat"), ("company", "Firma oder Zusatz", ""), ("mail", "E-Mail", ""), ("phone", "Telefon", "+49 …"), ("mobile", "Mobil", "+49 …"), ("web", "Webseite", "www.beispiel.de"), ("address", "Adresse", "Straße 1, 12345 Ort")]
 DEFAULT = dict(style="classic", color="#1f5f80", font="Arial", size=0, labels="short", round=False, logo="", logo_size=110, small="", links=[], badges=[], badge_size=22, **{k: "" for k, _, _ in FIELDS})
 MARK = "zpsig"
+
+
+def mime():
+    """QMimeData, das Qt selbst angelegt hat: von Python erzeugte überleben in der Zwischenablage das Programmende und lassen es dabei abstürzen."""
+    x = QStandardItemModel(); x.appendRow(QStandardItem("")); m = x.mimeData([x.index(0, 0)]); m.clear(); return m
+
+
 e = lambda s: H.escape(str(s).strip()).replace("\n", "<br>")
 
 
@@ -274,7 +281,7 @@ class Designer(QDialog):
             x[i - 1], x[i] = x[i], x[i - 1]; self.fill_badges(); self.go()
 
     def copy(self):
-        self.draw(); m = QMimeData(); m.setHtml(self.html); m.setText(text(self.f) if not self.foreign else text_of(self.html)); QApplication.clipboard().setMimeData(m); self.info.setText("Kopiert. Manche Programme übernehmen beim Einfügen keine Bilder; füge das Logo dort bei Bedarf von Hand ein.")
+        self.draw(); m = mime(); m.setHtml(self.html); m.setText(text(self.f) if not self.foreign else text_of(self.html)); QApplication.clipboard().setMimeData(m); self.info.setText("Kopiert. Manche Programme übernehmen beim Einfügen keine Bilder; füge das Logo dort bei Bedarf von Hand ein.")
 
     def paste(self):
         m = QApplication.clipboard().mimeData()
