@@ -1,4 +1,4 @@
-# Zugpost 0.8
+# Zugpost 0.9
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.8.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.9.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.8.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.9.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.8.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.9.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -160,6 +160,17 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
 
+## Neu in 0.9: Sicherungen mit Passwort
+
+Beim ersten Start fragt Zugpost, ob Sicherungen verschlüsselt werden sollen, und erklärt Wirkung und Grenzen. Später geht es unter Einstellungen > Daten.
+
+- **Wirkung:** Neue Sicherungen (Endung `.zugpost`) öffnet nur dein Passwort, auch die automatischen. Verfahren: scrypt für das Passwort, AES-256-GCM für den Inhalt. Beschädigte, veränderte oder abgeschnittene Dateien lehnt Zugpost ab. Jede verschlüsselte Sicherung wird nach dem Anlegen einmal ganz gelesen und geprüft.
+- **Schützt** Sicherungen auf USB-Sticks, externen Festplatten und in Cloud-Ordnern.
+- **Schützt nicht** die Nachrichten auf dem Rechner selbst. Dafür die Festplatte verschlüsseln: BitLocker, LUKS oder FileVault.
+- **Passwort vergessen heißt Sicherung verloren.** Es lässt sich nicht zurücksetzen.
+- Im Schlüsselbund liegt nur der daraus berechnete Schlüssel, damit die automatische Sicherung nicht nachfragen muss. Fehlt er, sichert Zugpost nicht heimlich unverschlüsselt, sondern meldet sich.
+- Alte Sicherungen (`.tar.gz`) lassen sich weiter zurückspielen. Selbst angelegte unverschlüsselte Dateien löscht Zugpost nie, das musst du selbst tun.
+
 ## Neu in 0.8
 
 - Freigegebene Postfächer (Shared Mailboxes) öffnen, beantworten und gemeinsam nutzen, Anleitung unter „Konto einrichten“
@@ -231,7 +242,8 @@ Gut zu wissen:
 ## Sicherheit
 
 - Passwörter liegen im Schlüsselbund des Systems, nie in der Datenbank.
-- Nachrichten liegen unverschlüsselt im Datenordner, nur für dein Benutzerkonto lesbar.
+- Nachrichten liegen unverschlüsselt im Datenordner, nur für dein Benutzerkonto lesbar. Verschlüssele deshalb die Festplatte.
+- Sicherungen lassen sich mit einem Passwort verschlüsseln.
 - Externe Bilder sind blockiert, Skripte in Mails abgeschaltet, Server-Zertifikate werden immer geprüft.
 
 ## Tastatur

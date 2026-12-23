@@ -486,7 +486,18 @@ class Settings(QDialog):
         w = self.listpage(l, [("Hinzufügen …", add), ("Freigeben", lambda: (self.s.set("blocked", [x for x in self.s.get("blocked", []) if x != self.cur(w)]), fill()))]); fill()
 
     def data(self, l):
-        l.addWidget(label("Sicherungen enthalten alle Nachrichten im Klartext, aber keine Passwörter. Bewahre sie entsprechend sicher auf.", "dim", True))
+        from . import crypt, ui_backup as B
+        f = QFormLayout(); l.addLayout(f); self.part(f, "Sicherungen mit Passwort"); cs = label("", "dim", True); f.addRow(cs); cr = QHBoxLayout(); b_on, b_off = X.push("", lambda: (B.CryptDialog(self.main).exec(), state())), X.push("Ausschalten …", lambda: (B.turn_off(self, self.s), state())); [cr.addWidget(x) for x in (b_on, b_off)]; cr.addStretch(); f.addRow(cr); self.b_crypt = b_on
+
+        def state():
+            on = self.s.get("backup_crypt", False); b_on.setText("Passwort ändern …" if on else "Verschlüsselung einrichten …"); b_off.setVisible(on); t = "Aus. Sicherungen enthalten alle Nachrichten lesbar für jeden, der die Datei bekommt. Mit einem Passwort sind sie auch auf einem USB-Stick oder in der Cloud geschützt."
+            if on:
+                try:
+                    crypt.key(self.s); t = "An. Neue Sicherungen lassen sich nur mit deinem Passwort öffnen."
+                except OSError as e:
+                    t = str(e)
+            cs.setText(t)
+        state(); l.addSpacing(10)
         for t, d, fn in (("Sicherung erstellen …", "Nachrichten, Kalender, Kontakte und Einstellungen in eine Datei schreiben", self.main.backup), ("Sicherung zurückspielen …", "Ersetzt den aktuellen Stand; der alte bleibt als Ordner erhalten", self.main.restore), ("Nachrichten importieren …", "Aus .eml- oder .mbox-Dateien in die lokalen Ordner", self.main.import_mail), ("Outlook-Datei importieren …", "Nachrichten aus einer .pst-Datei, braucht das Paket libpst", self.main.import_pst), ("RSS-Feeds …", "Nachrichtenseiten abonnieren und wie E-Mails lesen", lambda: X.FeedDialog(self.main).exec()), ("Maildir-Ordner importieren …", "Evolution legt lokale Mails unter ~/.local/share/evolution/mail/local ab", self.main.import_maildir)):
             b = QPushButton(t); b.clicked.connect(lambda _=0, fn=fn: fn()); b.setMaximumWidth(280); l.addWidget(b); l.addWidget(label(d, "dim", True)); l.addSpacing(8)
         f = QFormLayout(); l.addLayout(f); self.part(f, "Automatische Sicherung"); self.co(f, "auto_backup", "Sichern", [(0, "Aus"), (1, "täglich"), (7, "wöchentlich"), (30, "monatlich")], 7); self.co(f, "auto_backup_keep", "Aufheben", [(1, "nur die neueste"), (3, "die letzten 3"), (5, "die letzten 5"), (10, "die letzten 10")], 3); r = QHBoxLayout(); w = label(extras.backup_dir(self.s), wrap=True); w.setTextInteractionFlags(Qt.TextSelectableByMouse); r.addWidget(w, 1); f.addRow("Ordner", r); st = label("", "dim", True)
@@ -501,5 +512,5 @@ class Settings(QDialog):
 
         def now():
             self.main.engine.auto_backup(True); st.setText("Sicherung läuft …"); t = QTimer(self, interval=500); t.timeout.connect(lambda: self.main.engine.saving or (t.stop(), info())); t.start()
-        r.addWidget(X.push("Ändern …", folder)); f.addRow("", st); f.addRow("", X.push("Jetzt sichern", now)); f.addRow(label("Gegen einen Ausfall der Festplatte hilft nur ein Ordner auf einem anderen Laufwerk. Wähle keinen Ordner, den OneDrive oder ein ähnlicher Dienst hochlädt, wenn deine E-Mails nicht dorthin sollen.", "dim", True)); info()
+        r.addWidget(X.push("Ändern …", folder)); f.addRow("", st); f.addRow("", X.push("Jetzt sichern", now)); f.addRow(label("Gegen einen Ausfall der Festplatte hilft nur ein Ordner auf einem anderen Laufwerk. Lädt OneDrive oder ein ähnlicher Dienst den Ordner hoch, schütze die Sicherungen oben mit einem Passwort.", "dim", True)); info()
         l.addStretch(); l.addWidget(label(f"Speicherort: {self.s.dir}", "dim", True))

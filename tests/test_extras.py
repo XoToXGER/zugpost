@@ -9,14 +9,14 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
-from zugpost import app as A, extras as E, ical, mailutil as mu, plat, rules, ui_cal, ui_compose, ui_extra as X, ui_mail, ui_misc, ui_settings
+from zugpost import app as A, extras as E, ical, mailutil as mu, plat, rules, ui_backup, ui_cal, ui_compose, ui_extra as X, ui_mail, ui_misc, ui_settings
 from zugpost.store import Store
 
 errors = []; sys.excepthook = lambda *a: (errors.append(a), traceback.print_exception(*a)); said = []; answer = [True]
 
 
 def patch():
-    for m in (A, ui_cal, ui_compose, X, ui_mail, ui_misc, ui_settings):
+    for m in (A, ui_backup, ui_cal, ui_compose, X, ui_mail, ui_misc, ui_settings):
         m.ask = lambda *a, **k: answer[0]; m.tell = lambda p, t, x, bad=False: said.append(x)
 
 
@@ -325,6 +325,38 @@ class Fenster(unittest.TestCase):
             d = U.SharedDialog(w); d.own.setCurrentIndex(d.own.findData(i)); d.mail.setEditText(n + "@firma.example"); d.accept(); self.assertTrue(warte(lambda: d.result()), d.msg.text()); a = ids[n] = s.one("SELECT id FROM accounts WHERE email=?", n + "@firma.example")[0]; sync(a); f = s.folder_by_role(a, "inbox"); self.assertEqual((f["path"], f["name"]), (box, "INBOX")); self.assertEqual([r[0] for r in s.all("SELECT subject FROM messages WHERE folder_id=?", f["id"])], ["An " + n])
         self.assertEqual({r[0] for r in s.all("SELECT name FROM folders WHERE account_id=?", ids["info"])}, {"INBOX", "Sent", "Kunden"}); sync(i); self.assertEqual({r[0] for r in s.all("SELECT name FROM folders WHERE account_id=? AND name LIKE 'Andere%'", i)}, {"Andere", "Andere/infothek"}); self.assertEqual(w.mail.path_for(ids["info"], "Neu/Büro"), "Andere/info/Neu/B&APw-ro")
         m = s.one("SELECT id FROM messages WHERE subject='An info'")[0]; s.delete(m); [sync(x) for x in (ids["info"], i, ids["info"])]; self.assertEqual(len(b.f["Andere/info"]), 0); self.assertEqual(len(b.f["Trash"]), 1); w.engine.offline = True; w.mail.refresh()
+
+    def test_sicherung_passwort(self):
+        import io; from unittest import mock; from zugpost import crypt as C, net, ui_backup as B; from zugpost.store import restore_backup, check_backup; s, w = self.s, self.w; d = tempfile.mkdtemp(); s.set("auto_backup_dir", d); self.addCleanup(lambda: (net._memory.pop(C.slot(s), None), [s.run("DELETE FROM settings WHERE key=?", k) for k in ("auto_backup_dir", "backup_crypt", "backup_drop_plain", "backup_asked", "auto_backup_last", "auto_backup_try", "auto_backup_info")]))
+        k = C.derive("Pferd Batterie"); self.assertEqual(k, C.derive("Pferd Batterie", k[:16])); self.assertNotEqual(k[16:], C.derive("pferd Batterie", k[:16])[16:])
+        for n in (0, 1, C.CHUNK - 1, C.CHUNK, C.CHUNK + 1, 2 * C.CHUNK, 2 * C.CHUNK + 5):
+            x = os.urandom(n); f = io.BytesIO(); o = C.Writer(f, k); [o.write(x[i:i + 700001]) for i in range(0, n, 700001)]; o.close(); z = f.getvalue(); self.assertEqual(C.Reader(io.BytesIO(z), k).read(), x)
+        cut = C.HEAD + C.CHUNK + 16; blk = z[C.HEAD:cut]; two = z[cut:cut + C.CHUNK + 16]
+        for bad in (z[:cut], z[:-1], z[:C.HEAD] + two + blk + z[cut + C.CHUNK + 16:], z[:C.HEAD] + two + z[cut + C.CHUNK + 16:], z[:cut + 9] + bytes([z[cut + 9] ^ 1]) + z[cut + 10:], z[:30] + bytes([z[30] ^ 1]) + z[31:], z + b"x", z[:C.HEAD]):
+            with self.assertRaises(C.CryptError):
+                C.Reader(io.BytesIO(bad), k).read()
+        i = self.put("Geheimwort", "streng vertraulich"); alt = E.scheduled_backup(s, datetime(2026, 1, 1)); eig = os.path.join(d, "Eigene.tar.gz"); shutil.copy(alt, eig); self.assertTrue(alt.endswith(".tar.gz")); self.assertEqual(E.plain_backups(s), [alt])
+        q = B.CryptDialog(w, True); q.show(); self.assertFalse(q.drop.isChecked()); self.assertTrue(q.drop.isVisible())
+        for p, r, n, t in (("kurz", "kurz", True, "10 Zeichen"), ("aaaaaaaaaaaa", "aaaaaaaaaaaa", True, "einfach"), ("Pferd Batterie", "Pferd", True, "nicht gleich"), ("Pferd Batterie", "Pferd Batterie", False, "notiert")):
+            q.p.setText(p); q.q.setText(r); q.noted.setChecked(n); q.accept(); self.assertIn(t, q.msg.text()); self.assertFalse(s.get("backup_crypt"))
+        q.noted.setChecked(True); q.drop.setChecked(True); q.accept(); self.assertTrue(s.get("backup_crypt")); self.assertTrue(warte(lambda: not w.engine.saving, 15)); self.assertEqual(s.get("auto_backup_info", ""), ""); fs = sorted(os.listdir(d)); self.assertEqual(len(fs), 2); self.assertEqual(fs[0], "Eigene.tar.gz"); neu = os.path.join(d, fs[1]); self.assertTrue(neu.endswith(".zugpost")); self.assertNotIn("Pferd", json.dumps([list(r) for r in s.all("SELECT * FROM settings")])); self.assertNotIn(b"\x1f\x8b\x08", open(neu, "rb").read()[:200])
+        key = C.key(s); t = tempfile.mkdtemp() + "/neu"; restore_backup(neu, t, key); z = Store(t); self.assertIn(b"vertraulich", z.raw(i)); z.close(); old = os.listdir(t); raw = open(neu, "rb").read(); open(neu + "x", "wb").write(raw[:-20])
+        for kk in (key, None, C.derive("falsch falsch", key[:16])):
+            with self.assertRaises(OSError):
+                restore_backup(neu + "x", t, kk)
+        self.assertEqual(os.listdir(t), old); self.assertEqual(len(os.listdir(os.path.dirname(t))), 1); restore_backup(eig, t); os.remove(neu + "x")
+        self.assertIsNone(B.unlock(w, s, eig)); self.assertEqual(B.unlock(w, s, neu), key); mem = net._memory.pop(C.slot(s)); ps = iter([("falsch", True), ("Pferd Batterie", True)])
+        with mock.patch.object(net, "secret_get", lambda k: None), mock.patch.object(B.QInputDialog, "getText", lambda *a: next(ps)):
+            self.assertEqual(B.unlock(w, s, neu), key); n = len(os.listdir(d))
+            with self.assertRaisesRegex(OSError, "Schlüsselbund"):
+                E.scheduled_backup(s)
+            self.assertEqual(len(os.listdir(d)), n); said.clear(); w.backup(); self.assertIn("Schlüssel fehlt", said[-1])
+        with mock.patch.object(B.QInputDialog, "getText", lambda *a: ("", False)):
+            net._memory[C.slot(s)] = ""; self.assertIs(B.unlock(w, s, neu), False)
+        net._memory[C.slot(s)] = mem; x = ui_settings.Settings(w, "Daten"); x.show(); self.assertIn("ändern", x.b_crypt.text()); x.reject(); s.set("auto_backup_keep", 2); [E.scheduled_backup(s, datetime(2027, 1, m)) for m in (1, 2, 3)]; self.assertEqual(len([f for f in os.listdir(d) if "Automatik" in f]), 2); s.run("DELETE FROM settings WHERE key='auto_backup_keep'"); self.assertTrue(B.turn_off(w, s)); self.assertIsNone(C.key(s)); self.assertTrue(E.scheduled_backup(s).endswith(".tar.gz"))
+        with mock.patch.object(B.CryptDialog, "exec", lambda me: said.append("gefragt")):
+            said.clear(); B.first_question(w); B.first_question(w); self.assertEqual(said, ["gefragt"])
+        self.assertTrue(A.probe_crypt(s))
 
     def test_ms_verzeichnis(self):
         from zugpost import net; log = []; alt = net.http; self.addCleanup(lambda: (setattr(net, "http", alt), net._tenant.clear())); ant = {}

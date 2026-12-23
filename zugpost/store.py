@@ -270,24 +270,44 @@ class Store:
             args.append(" ".join(words))
         return " AND ".join(where), args
 
-    def backup(self, target):
+    def backup(self, target, key=None):
+        """key: Hauptschlüssel aus crypt, sonst unverschlüsselt"""
         import tarfile, tempfile
+        from . import crypt
         with tempfile.TemporaryDirectory() as t:
             snap = Path(t) / "zugpost.db"
             dst = sqlite3.connect(snap)
             self.db.backup(dst); dst.close()
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | plat.O_BINARY, 0o600)
-            with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
-                tar.add(snap, "zugpost.db"); tar.add(self.dir / "mail", "mail", recursive=False)
-                for d in sorted((self.dir / "mail").iterdir()):
-                    for f in [d] + sorted(d.iterdir()):
-                        try:
-                            tar.add(f, f"mail/{d.name}" + (f"/{f.name}" if f != d else ""), recursive=False)
-                        except FileNotFoundError:  # während der Sicherung gelöscht
-                            pass
+            with os.fdopen(fd, "wb") as f:
+                out = crypt.Writer(f, key) if key else f
+                with tarfile.open(fileobj=out, mode="w|gz") as tar:
+                    tar.add(snap, "zugpost.db"); tar.add(self.dir / "mail", "mail", recursive=False)
+                    for d in sorted((self.dir / "mail").iterdir()):
+                        for x in [d] + sorted(d.iterdir()):
+                            try:
+                                tar.add(x, f"mail/{d.name}" + (f"/{x.name}" if x != d else ""), recursive=False)
+                            except FileNotFoundError:  # während der Sicherung gelöscht
+                                pass
+                key and out.close()
 
 
-def restore_backup(archive, target):
+def check_backup(path, key):
+    """Verschlüsselte Sicherung vollständig lesen und prüfen"""
+    import tarfile
+    from . import crypt
+    with open(path, "rb") as f:
+        r = crypt.Reader(f, key); names = 0; db = False
+        with tarfile.open(fileobj=r, mode="r|gz") as tar:
+            for m in tar:
+                names += 1; db = db or m.name == "zugpost.db"
+        r.drain()
+    if not db:
+        raise crypt.CryptError("Die Sicherung ist unvollständig.")
+    return names
+
+
+def restore_backup(archive, target, key=None):
     """Stellt eine Sicherung her; der bisherige Ordner bleibt als .alt-<Zeit> erhalten."""
     import tarfile
     target = Path(target)
@@ -295,10 +315,19 @@ def restore_backup(archive, target):
     if tmp.exists():
         import shutil; shutil.rmtree(tmp)
     tmp.mkdir(parents=True, mode=0o700)
-    with tarfile.open(archive) as tar:
-        if "zugpost.db" not in tar.getnames():
+    from . import crypt
+    try:
+        with open(archive, "rb") as f:
+            if crypt.salt_of(archive) and not key:
+                raise crypt.CryptError("Diese Sicherung ist verschlüsselt, das Passwort fehlt.")
+            r = crypt.Reader(f, key) if crypt.salt_of(archive) else f
+            with tarfile.open(fileobj=r, mode="r|gz") as tar:
+                tar.extractall(tmp, filter="data")
+            r is not f and r.drain()  # erst übernehmen, wenn auch das Ende geprüft ist
+        if not (tmp / "zugpost.db").is_file():
             raise ValueError("Das ist keine Zugpost-Sicherung.")
-        tar.extractall(tmp, filter="data")
+    except BaseException:
+        import shutil; shutil.rmtree(tmp, ignore_errors=True); raise
     if target.exists():
         target.rename(target.with_name(f"{target.name}.alt-{int(time.time())}"))
     tmp.rename(target)

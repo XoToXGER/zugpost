@@ -1,6 +1,7 @@
 PySide6
 python-dateutil
 keyring
+cryptography
 tzdata; sys_platform == "win32"
 pyobjc-framework-Cocoa; sys_platform == "darwin"
 pyinstaller

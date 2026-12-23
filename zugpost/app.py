@@ -542,16 +542,35 @@ class Main(QMainWindow):
         self.say(text); background(self.store, fn, lambda r: (self.refresh(), tell(self, APP, ok(r))), lambda e: tell(self, APP, f"Fehlgeschlagen: {e}", True))
 
     def backup(self):
-        f, _ = QFileDialog.getSaveFileName(self, "Sicherung", os.path.expanduser(f"~/Zugpost-{datetime.now():%Y-%m-%d}.tar.gz"))
+        from . import crypt
+        from .store import check_backup
+        try:
+            key = crypt.key(self.store)
+        except OSError as e:
+            tell(self, "Sicherung", str(e), True); return
+        x = crypt.SUFFIX if key else ".tar.gz"; f, _ = QFileDialog.getSaveFileName(self, "Sicherung", os.path.expanduser(f"~/Zugpost-{datetime.now():%Y-%m-%d}{x}"), f"Sicherung (*{x})")
         if f:
-            self.busy("Sicherung läuft …", lambda _: self.store.backup(f), lambda _: "Die Sicherung ist fertig.")
+            if key and not f.endswith(x):
+                f += x
+                if os.path.exists(f) and not ask(self, "Sicherung", f"„{os.path.basename(f)}“ gibt es schon. Ersetzen?", "Ersetzen", danger=True):
+                    return
+            self.busy("Sicherung läuft …", lambda _: (self.store.backup(f, key), key and check_backup(f, key)), lambda _: "Die verschlüsselte Sicherung ist fertig und geprüft." if key else "Die Sicherung ist fertig. Sie ist nicht verschlüsselt.")
 
     def restore(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", extras.backup_dir(self.store) if os.path.isdir(extras.backup_dir(self.store)) else os.path.expanduser("~"), "Sicherung (*.tar.gz)")
-        if f and ask(self, "Sicherung zurückspielen", "Der aktuelle Stand wird ersetzt und Zugpost danach beendet. Der bisherige Ordner bleibt als Kopie erhalten.", "Zurückspielen", danger=True):
+        from . import crypt
+        from .ui_backup import unlock
+        f, _ = QFileDialog.getOpenFileName(self, "Sicherung wählen", extras.backup_dir(self.store) if os.path.isdir(extras.backup_dir(self.store)) else os.path.expanduser("~"), "Sicherung (*.zugpost *.tar.gz)")
+        key = f and unlock(self, self.store, f)
+        if f and key is not False and ask(self, "Sicherung zurückspielen", "Der aktuelle Stand wird ersetzt und Zugpost danach beendet. Der bisherige Ordner bleibt als Kopie erhalten.", "Zurückspielen", danger=True):
             self.engine.shutdown(); self.store.close(); self.lock and self.lock.unlock()  # Windows verschiebt keinen Ordner mit offenen Dateien
             try:
-                restore_backup(f, self.store.dir); tell(self, APP, "Fertig. Bitte Zugpost neu starten.")
+                restore_backup(f, self.store.dir, key)
+                if key and self.store.get("backup_crypt"):  # neuer Rechner: gleiches Passwort gleich weiter nutzen
+                    try:
+                        crypt.key(self.store)
+                    except OSError:
+                        crypt.enable(self.store, key)
+                self.store.close(); tell(self, APP, "Fertig. Bitte Zugpost neu starten.")
             except Exception as e:
                 tell(self, APP, f"Fehlgeschlagen: {e}", True)
             self.quitting = True; os._exit(0)
@@ -668,6 +687,15 @@ def listen(window, folder):
     v.newConnection.connect(new); v.listen(channel(folder)); return v
 
 
+def probe_crypt(s):
+    """Selbsttest: verschlüsselte Sicherung anlegen, prüfen, falsches Passwort ablehnen"""
+    import tempfile
+    from . import crypt
+    from .store import check_backup
+    with tempfile.TemporaryDirectory() as t:
+        f = os.path.join(t, "x" + crypt.SUFFIX); k = crypt.derive("Selbsttest 1234"); s.backup(f, k); return check_backup(f, k) > 0 and not crypt.fits(f, crypt.derive("falsch", k[:16]))
+
+
 def probe(w, path):
     """Selbsttest des gebauten Programms: Fenster zeichnen, wichtige Teile ansprechen, Ergebnis schreiben."""
     import zoneinfo
@@ -675,7 +703,7 @@ def probe(w, path):
     out = dict(version=VERSION, system=sys.platform, web=WEB, zone=ical.local_tz_name(), berlin=str(zoneinfo.ZoneInfo("Europe/Berlin")), languages=extras.dictionaries(), voice=(plat.voice_command("de") or [""])[0], frozen=bool(getattr(sys, "frozen", False)))
     try:
         import keyring
-        out["keyring"] = type(keyring.get_keyring()).__module__; k = "x" * 3000; out["secret"] = net.secret_set("probe", k); net._memory.clear(); out["secret_long"] = net.secret_get("probe") == k; net.secret_del("probe"); out["secret_gone"] = net.secret_get("probe") is None
+        out["crypt"] = probe_crypt(w.store); out["keyring"] = type(keyring.get_keyring()).__module__; k = "x" * 3000; out["secret"] = net.secret_set("probe", k); net._memory.clear(); out["secret_long"] = net.secret_get("probe") == k; net.secret_del("probe"); out["secret_gone"] = net.secret_get("probe") is None
     except Exception as e:
         out["keyring"] = repr(e)
     sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))
@@ -713,8 +741,13 @@ def main():
     if not a.demo:
         w.lock = lock; listen(w, s.dir)
         w.engine.start()
-        if not s.one("SELECT 1 FROM accounts WHERE kind='imap'"):
-            QTimer.singleShot(300, lambda: AccountDialog(w).exec() and (w.mail.refresh(), w.engine.sync()))
+
+        def welcome():
+            from .ui_backup import first_question
+            a.mailto or first_question(w)
+            if not s.one("SELECT 1 FROM accounts WHERE kind='imap'") and AccountDialog(w).exec():
+                w.mail.refresh(); w.engine.sync()
+        a.probe or QTimer.singleShot(300, welcome)
     else:
         w.engine.offline = True
     if a.probe:

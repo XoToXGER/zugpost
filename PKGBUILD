@@ -1,11 +1,11 @@
 # Zugpost für CachyOS und Arch Linux. Installieren mit: makepkg -si
 pkgname=zugpost
-pkgver=0.8.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm"
 arch=('any')
 license=('GPL-3.0-or-later')
-depends=('python' 'pyside6' 'qt6-base' 'qt6-svg' 'qt6-webengine' 'qt6-translations' 'python-dateutil' 'python-keyring' 'gnupg' 'tzdata' 'hicolor-icon-theme')
+depends=('python' 'pyside6' 'qt6-base' 'qt6-svg' 'qt6-webengine' 'qt6-translations' 'python-dateutil' 'python-keyring' 'python-cryptography' 'gnupg' 'tzdata' 'hicolor-icon-theme')
 optdepends=('kwallet: Passwörter speichern unter KDE Plasma'
             'gnome-keyring: Passwörter speichern unter GNOME und anderen Oberflächen'
             'hunspell: Rechtschreibprüfung'
