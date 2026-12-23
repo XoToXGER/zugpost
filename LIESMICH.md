@@ -1,29 +1,53 @@
 # Zugpost 0.4
 
-E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und Arch Linux.
+E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
 ## Installieren
 
-```
-sudo pacman -S --needed base-devel
-tar xf zugpost-0.4.0.tar.gz
-cd zugpost-0.4.0
-makepkg -si
-```
+Die Dateien liegen auf der Projektseite unter „Releases“.
 
-`makepkg` holt fehlende Pakete aus den normalen Quellen und installiert Zugpost. Bitte ohne `sudo` aufrufen. Danach steht Zugpost im Startmenü.
-
-Für Rechtschreibprüfung, Vorlesen, Töne und den Import von Outlook-Dateien:
+### CachyOS und Arch Linux
 
 ```
+sudo pacman -U zugpost-0.4.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
-**Umstieg von 0.2:** einfach genauso installieren. Zugpost ergänzt die vorhandene Datenbank beim ersten Start. Erstelle vorher eine Sicherung (Einstellungen > Daten).
+Die zweite Zeile ist freiwillig: Rechtschreibprüfung, Vorlesen, Töne und Import von Outlook-Dateien. Selbst bauen geht im entpackten Quelltext mit `makepkg -si`, ohne `sudo`.
+
+Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
+
+### Windows 10 und 11
+
+`Zugpost-0.4.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+
+Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
+
+Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
+
+### macOS
+
+`Zugpost-0.4.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+
+Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
+
+### Unterschiede
+
+| | CachyOS | Windows | macOS |
+| --- | --- | --- | --- |
+| Passwörter | KWallet, GNOME-Schlüsselbund | Anmeldeinformationsverwaltung | Schlüsselbund |
+| Rechtschreibung | hunspell | in Windows eingebaut | in macOS eingebaut |
+| Vorlesen | espeak-ng | in Windows eingebaut | in macOS eingebaut |
+| PGP | gnupg | Gpg4win nötig | GPG Suite oder `brew install gnupg` |
+| .pst-Import | libpst | nicht möglich | `brew install libpst` |
+
+Auf dem Mac gilt ⌘ statt Strg. Abweichend sind ⇧⌘U für Gelesen/ungelesen und ⌥⌘1 bis 9 für QuickSteps.
+
+**Umstieg von einer älteren Version:** einfach darüber installieren. Zugpost ergänzt die vorhandene Datenbank beim ersten Start. Erstelle vorher eine Sicherung (Einstellungen > Daten).
+
+**Umzug auf einen anderen Rechner:** auf dem alten Rechner eine Sicherung erstellen und auf dem neuen zurückspielen. Das geht auch zwischen Windows, macOS und Linux. Passwörter musst du neu eingeben. Nutze danach nur einen der beiden Stände weiter: Die Rechner gleichen sich nicht untereinander ab, nur über deine Mailserver und Google.
 
 Erst ansehen, ohne Konto und ohne deine Daten anzufassen: `zugpost --demo`
-
-Entfernen: `sudo pacman -R zugpost`. Deine Daten bleiben unter `~/.local/share/zugpost`.
 
 ## Konto einrichten
 
@@ -144,8 +168,8 @@ Gut zu wissen:
 
 ## Sicherheit
 
-- Passwörter liegen im Schlüsselbund des Systems (KWallet, GNOME-Schlüsselbund), nie in der Datenbank.
-- Nachrichten liegen unverschlüsselt in `~/.local/share/zugpost`, nur für dein Benutzerkonto lesbar.
+- Passwörter liegen im Schlüsselbund des Systems, nie in der Datenbank.
+- Nachrichten liegen unverschlüsselt im Datenordner, nur für dein Benutzerkonto lesbar.
 - Externe Bilder sind blockiert, Skripte in Mails abgeschaltet, Server-Zertifikate werden immer geprüft.
 
 ## Tastatur

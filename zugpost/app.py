@@ -584,7 +584,7 @@ def probe(w, path):
     sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))
 
     def end():
-        out["messages"] = w.mail.model.total; w.grab().save(path + ".png"); w.go(1); QApplication.processEvents(); w.grab().save(path + "-kalender.png"); open(path, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False, indent=1)); w.store.run("DELETE FROM outbox"); w.quit()
+        out["messages"] = w.mail.model.total; pic = lambda n: w.grab().toImage().scaledToWidth(1100, Qt.SmoothTransformation).save(f"{path}-{n}.jpg", "JPG", 72); pic("mail"); w.go(1); QApplication.processEvents(); pic("kalender"); open(path, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False, indent=1)); w.store.run("DELETE FROM outbox"); w.quit()
     QTimer.singleShot(8000, end); QApplication.instance().exec(); return 0
 
 

@@ -256,7 +256,7 @@ class SystemSpeller(Speller):
         if not self.p or len(w) < 2 or w.lower() in self.extra or (w.isupper() and len(w) < 6):
             return None
         if w not in self.cache:
-            self.cache[w] = None if any(self.p.good(w, l) for l in self.langs) else [x for l in self.langs for x in self.p.suggest(w, l)]
+            self.cache[w] = None if any(self.p.good(w, l) for l in self.langs) else list(dict.fromkeys(x for l in self.langs for x in self.p.suggest(w, l)[:6]))
         return self.cache[w]
 
 

@@ -20,8 +20,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.13", cache: pip, cache-dependency-path: packaging/requirements.txt}
       - run: pip install -r packaging/requirements.txt
       - name: Tests
@@ -49,6 +49,7 @@ jobs:
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Zugpost\Zugpost.exe" -ArgumentList "--demo","--probe","$pwd\probe\windows.json" -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Zugpost reagiert nicht" }
           Get-Content probe\windows.json -Encoding utf8
+          python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: probe-windows, path: probe, retention-days: 3}
@@ -59,8 +60,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.13", cache: pip, cache-dependency-path: packaging/requirements.txt}
       - run: pip install -r packaging/requirements.txt
       - name: Tests
@@ -80,6 +81,7 @@ jobs:
           for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done
           kill $p 2>/dev/null || true
           cat probe/macos.json
+          python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: probe-macos, path: probe, retention-days: 3}
@@ -92,7 +94,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git nodejs hunspell hunspell-de hunspell-en_us espeak-ng libpst xorg-server-xvfb ttf-dejavu
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Paket bauen und installieren
         run: |
           useradd -m bau && echo "bau ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/bau
@@ -101,7 +103,7 @@ jobs:
       - name: Tests und Selbsttest
         run: |
           QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google
-          mkdir probe && QTWEBENGINE_DISABLE_SANDBOX=1 timeout 90 xvfb-run -a zugpost --demo --probe "$PWD/probe/cachyos.json"; cat probe/cachyos.json
+          mkdir probe && QTWEBENGINE_DISABLE_SANDBOX=1 timeout 90 xvfb-run -a zugpost --demo --probe "$PWD/probe/cachyos.json"; cat probe/cachyos.json; python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: probe-cachyos, path: probe, retention-days: 3}
@@ -113,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: {pattern: paket-*, path: pakete, merge-multiple: true}
       - env: {GH_TOKEN: "${{ github.token }}"}
