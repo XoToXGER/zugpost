@@ -34,6 +34,13 @@ def setup():
     return s, a, f
 
 
+def warte(f, t=5):
+    e = time.time() + t
+    while not f() and time.time() < e:
+        QTest.qWait(20)
+    return f()
+
+
 class Logik(unittest.TestCase):
     def test_feiertage(self):
         h = E.holidays(2027, "NW"); self.assertEqual(h[date(2027, 3, 26)], "Karfreitag"); self.assertEqual(h[date(2027, 5, 27)], "Fronleichnam"); self.assertIn(date(2027, 11, 1), h); self.assertNotIn(date(2027, 10, 31), h); self.assertEqual(len(h), 11)
@@ -233,7 +240,7 @@ class Fenster(unittest.TestCase):
         for b in r.buttons:
             if b.cmd.menu:
                 m = QMenu(); b.cmd.menu(m)
-        f = lambda n: next(b for b in r.buttons if b.cmd.name == n); self.assertTrue(QTest.qWaitFor(f("Antworten").isEnabled, 3000)); f = lambda n: next(b for b in w.ribbons[0].buttons if b.cmd.name == n); f("Anheften").click(); self.assertEqual(s.one("SELECT pinned FROM messages WHERE id=?", i)[0], 1); f("Archivieren").click(); self.assertEqual(self.folder(i), "archiveArchive"); QTest.qWait(80)
+        f = lambda n: next(b for b in r.buttons if b.cmd.name == n); self.assertTrue(warte(f("Antworten").isEnabled)); f = lambda n: next(b for b in w.ribbons[0].buttons if b.cmd.name == n); f("Anheften").click(); self.assertEqual(s.one("SELECT pinned FROM messages WHERE id=?", i)[0], 1); f("Archivieren").click(); self.assertEqual(self.folder(i), "archiveArchive"); QTest.qWait(80)
         r.search.setText("band"); self.assertEqual(w.mail.q.text(), "band"); r.search.clear(); w.resize(700, 600); QTest.qWait(50); self.assertTrue(any(g.level == 2 for g in r.st.widget(0).groups)); w.resize(2600, 800); QTest.qWait(50); self.assertTrue(all(g.level == 0 for g in r.st.widget(0).groups)); w.resize(1240, 780)
         h = w.rib.height(); r.toggle(); self.assertLess(w.rib.height(), h); r.clicked(0); self.assertEqual(w.rib.height(), h); r.used(); self.assertLess(w.rib.height(), h); r.toggle(); self.assertEqual(w.rib.height(), h)
         s.set("ribbon_hidden", ["mail/Start/QuickSteps", "mail/Start/Antworten/Als Anlage"]); w.build_ribbon(); n = [b.cmd.name for b in w.ribbons[0].buttons]; self.assertNotIn("Erledigt", n); self.assertNotIn("Als Anlage", n); s.set("ribbon_hidden", []); s.set("ribbon", False); w.build_ribbon(); self.assertTrue(w.mail.tb.isVisible()); self.assertEqual(w.ribbons, []); w.go(1); w.go(0); s.set("ribbon", True); w.build_ribbon(); self.assertFalse(w.mail.tb.isVisible())
