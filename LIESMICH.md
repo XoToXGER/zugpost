@@ -4,7 +4,7 @@ E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS 
 
 ## Installieren
 
-Die Dateien liegen auf der Projektseite unter „Releases“.
+Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter „Releases“, sonst unter „Actions“ beim jeweiligen Bau ganz unten bei „Artifacts“ (5 Tage lang, als ZIP zum Entpacken).
 
 ### CachyOS und Arch Linux
 

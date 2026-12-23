@@ -54,7 +54,7 @@ jobs:
         if: always()
         with: {name: probe-windows, path: probe, retention-days: 3}
       - uses: actions/upload-artifact@v4
-        with: {name: paket-windows, path: dist/Zugpost-*-Windows.exe, retention-days: 1, compression-level: 0}
+        with: {name: paket-windows, path: dist/Zugpost-*-Windows.exe, retention-days: 5, compression-level: 0}
   macos:
     if: github.event_name == 'push' || inputs.systeme == 'alle' || inputs.systeme == 'macos'
     runs-on: macos-latest
@@ -86,7 +86,7 @@ jobs:
         if: always()
         with: {name: probe-macos, path: probe, retention-days: 3}
       - uses: actions/upload-artifact@v4
-        with: {name: paket-macos, path: dist/*.dmg, retention-days: 1, compression-level: 0}
+        with: {name: paket-macos, path: dist/*.dmg, retention-days: 5, compression-level: 0}
   cachyos:
     if: github.event_name == 'push' || inputs.systeme == 'alle' || inputs.systeme == 'cachyos'
     runs-on: ubuntu-latest
@@ -108,7 +108,7 @@ jobs:
         if: always()
         with: {name: probe-cachyos, path: probe, retention-days: 3}
       - uses: actions/upload-artifact@v4
-        with: {name: paket-cachyos, path: "*.pkg.tar.zst", retention-days: 1, compression-level: 0}
+        with: {name: paket-cachyos, path: "*.pkg.tar.zst", retention-days: 5, compression-level: 0}
   veroeffentlichen:
     if: github.event_name == 'push'
     needs: [windows, macos, cachyos]
