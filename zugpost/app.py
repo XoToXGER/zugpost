@@ -1,10 +1,10 @@
-import argparse, json, os, re, shutil, signal, sys, threading, time
+import argparse, json, os, re, shutil, signal, sys, threading, time, traceback
 from datetime import datetime, timedelta
 from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, plat, rules, ui_extra as X
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
+from . import APP, VERSION, extras, gcal, ical, mailutil as mu, net, plat, rules, ui_extra as X, ui_ribbon as R
 from .store import Store, data_dir, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -203,10 +203,10 @@ class Engine(QObject):
 
 
 class Main(QMainWindow):
-    lock = None
+    lock, silent = None, False
 
     def __init__(self, store):
-        super().__init__(); self.store, self.composers, self.tempdirs, self.quitting = store, set(), [], False; self.last_window, self.voice, self._sp, self.reminders = None, extras.Voice(), (None, None), None; self.setWindowTitle(APP); self.setWindowIcon(app_icon()); self.resize(1240, 780); self.engine = Engine(store); w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0); self.setCentralWidget(w)
+        super().__init__(); self.store, self.composers, self.tempdirs, self.quitting = store, set(), [], False; self.last_window, self.voice, self._sp, self.reminders = None, extras.Voice(), (None, None), None; self.setWindowTitle(APP); self.setWindowIcon(app_icon()); self.resize(1240, 780); self.engine = Engine(store); w = QWidget(); ov = QVBoxLayout(w); ov.setContentsMargins(0, 0, 0, 0); ov.setSpacing(0); self.rib = QStackedWidget(); self.rib.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); ov.addWidget(self.rib); h = QHBoxLayout(); h.setSpacing(0); ov.addLayout(h, 1); self.ribbons, self.rib_sig = [], None; self.setCentralWidget(w)
         rail = QWidget(); rail.setObjectName("rail"); rv = QVBoxLayout(rail); rv.setContentsMargins(0, 8, 0, 8); rv.setSpacing(0); h.addWidget(rail); self.stack = QStackedWidget(); h.addWidget(self.stack, 1); self.side = X.TaskBar(self); self.side.setVisible(store.get("taskbar", False)); h.addWidget(self.side); self.sb_btn = QToolButton(); self.sb_btn.hide(); self.statusBar().addPermanentWidget(self.sb_btn)
         self.mail, self.cal, self.people, self.tasks, self.notes = MailPage(self), CalendarPage(self), PeoplePage(self), TasksPage(self), NotesPage(self); self.nav = []
         for i, (ic, t, p) in enumerate((("mail", "E-Mail", self.mail), ("calendar", "Kalender", self.cal), ("people", "Kontakte", self.people), ("task", "Aufgaben", self.tasks), ("note", "Notizen", self.notes))):
@@ -214,7 +214,7 @@ class Main(QMainWindow):
         rv.addStretch(); self.b_sync = button("sync", "Senden und empfangen (F9)", self.sync_now); self.b_sync.setShortcut("F9"); self.b_set = button("settings", keys("Einstellungen (Strg+,)"), self.settings); self.b_set.setShortcut("Ctrl+,")
         for b in (self.b_sync, self.b_set):
             b.setIconSize(QSize(22, 22)); rv.addWidget(b)
-        m = QMenu(self.b_sync); m.addAction("Alle Ordner senden und empfangen", self.sync_now); m.addAction("Nur senden", self.send_only); m.addAction("Alle abbrechen", lambda: self.engine.cancel()); m.addAction("Status anzeigen …", self.sync_status); m.addAction("RSS-Feeds …", lambda: X.FeedDialog(self).exec()); m.addSeparator(); self.a_off = m.addAction("Offline arbeiten"); self.a_off.setCheckable(True); self.a_off.setChecked(self.engine.offline); self.a_off.toggled.connect(self.set_offline); self.b_sync.setMenu(m); self.b_sync.setPopupMode(QToolButton.DelayedPopup)
+        m = QMenu(self.b_sync); m.addAction("Alle Ordner senden und empfangen", self.sync_now); m.addAction("Nur senden", self.send_only); m.addAction("Alle abbrechen", lambda: self.engine.cancel()); m.addAction("Status anzeigen …", self.sync_status); m.addAction("RSS-Feeds …", lambda: X.FeedDialog(self).exec()); m.addSeparator(); self.a_off = m.addAction("Offline arbeiten"); self.a_off.setCheckable(True); self.a_off.setChecked(self.engine.offline); self.a_off.toggled.connect(lambda on: (self.set_offline(on), self.sync_ribbon())); self.b_sync.setMenu(m); self.b_sync.setPopupMode(QToolButton.DelayedPopup)
         self.addAction(action(self, "Neue Nachricht", None, self.new_thing, "Ctrl+N")); self.addAction(action(self, "Beenden", None, self.quit, "Ctrl+Shift+Q"))
         for k, f in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1), ("Ctrl+0", 0)):
             self.addAction(action(self, "Zoom", None, lambda f=f: self.mail.reader.view.set_zoom(self.mail.reader.view.zoom * f if f else 1), k))
@@ -222,14 +222,50 @@ class Main(QMainWindow):
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(app_icon(), self); tm = QMenu(self); tm.addAction("Öffnen", self.show_up); tm.addAction("Neue E-Mail", lambda: self.compose()); tm.addAction("Abrufen", self.sync_now); tm.addSeparator(); tm.addAction("Beenden", self.quit); self.tray.setContextMenu(tm); self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and self.show_up()); self.tray.messageClicked.connect(self.show_up); self.tray.show()
-        self.go(store.get("module", 0)); self.update_badge(); self.side.refresh(); self.t_side = QTimer(self, interval=60000); self.t_side.timeout.connect(lambda: (self.side.refresh(), self.reminders and self.reminders.tick())); self.t_side.start()
+        self.t_rib = QTimer(self, singleShot=True, interval=40); self.t_rib.timeout.connect(lambda: self.ribbons and self.ribbons[self.rib.currentIndex()].sync()); self.build_ribbon(); self.go(store.get("module", 0)); self.update_badge(); self.side.refresh(); self.t_side = QTimer(self, interval=60000); self.t_side.timeout.connect(lambda: (self.side.refresh(), self.reminders and self.reminders.tick())); self.t_side.start()
         if store.get("geometry"):
             from PySide6.QtCore import QByteArray
             self.restoreGeometry(QByteArray.fromHex(store.get("geometry").encode()))
         QApplication.instance().styleHints().colorSchemeChanged.connect(lambda *_: self.store.get("theme", "system") == "system" and self.retheme())
 
     def go(self, i):
-        self.stack.setCurrentIndex(i); self.store.set("module", i); [b.setChecked(k == i) for k, b in enumerate(self.nav)]
+        self.stack.setCurrentIndex(i); self.rib.setCurrentIndex(i); self.sync_ribbon(); self.store.set("module", i); [b.setChecked(k == i) for k, b in enumerate(self.nav)]
+
+    # Menüband
+    def build_ribbon(self):
+        """Neu aufbauen, wenn sich etwas geändert hat, das die Schaltflächen betrifft."""
+        g = self.store.get; on = g("ribbon", True); sig = (on, g("ribbon_hidden", []), g("quicksteps"), self.font().toString())
+        if sig == self.rib_sig:
+            return
+        self.rib_sig = sig; old, self.ribbons = self.ribbons, []
+        for r in old:
+            r.detach(); self.rib.removeWidget(r); r.hide(); r.deleteLater()
+        if on:
+            for k, _, tabs in R.MODULES:
+                r = R.Ribbon(self, k, tabs(self), R.file_menu(self), self.mail.q if k == "mail" else None); self.ribbons.append(r); self.rib.addWidget(r)
+            self.rib.setCurrentIndex(self.stack.currentIndex())
+        self.rib.setVisible(on); self.ribbon_height(); self.mail.tb.setVisible(not on)
+        for p in (self.cal, self.people, self.tasks, self.notes):
+            seen = False
+            for a in p.tb.actions():
+                b = p.tb.widgetForAction(a); hide = a.isSeparator() and not seen if p is self.cal else a.isSeparator(); seen = seen or a.isSeparator()
+                if hide or (isinstance(b, QToolButton) and (p is not self.cal or b.objectName() == "primary" or b.accessibleName() == "Kalender-Optionen")):
+                    a.setVisible(not on)
+
+    def ribbon_height(self):
+        [r.apply() for r in self.ribbons]; self.rib.setFixedHeight(max((r.sizeHint().height() for r in self.ribbons), default=0)); self.rib.updateGeometry()
+
+    def ribbon_changed(self, _=None):
+        self.ribbon_height()
+        for w in self.composers:
+            getattr(w, "ribbon", None) and w.ribbon.apply()
+
+    def sync_ribbon(self):
+        self.ribbons and not self.t_rib.isActive() and self.t_rib.start()
+
+    def add_account(self):
+        if AccountDialog(self).exec():
+            self.mail.refresh(); self.engine.sync()
 
     def say(self, t):
         self.statusBar().showMessage(t, 15000)
@@ -295,7 +331,7 @@ class Main(QMainWindow):
         Settings(self, page).exec(); self.mail.refresh()
 
     def apply_settings(self):
-        self.retheme(); self.mail.apply_prefs(); self.mail.reload(); self.engine.interval(); self.cal.load_cals(); self.cal.refresh(); self.tasks.refresh(); self.people.refresh(); self.side.setVisible(self.store.get("taskbar", False)); self.side.refresh()
+        QTimer.singleShot(0, self.build_ribbon); self.sync_ribbon(); self.retheme(); self.mail.apply_prefs(); self.mail.reload(); self.engine.interval(); self.cal.load_cals(); self.cal.refresh(); self.tasks.refresh(); self.people.refresh(); self.side.setVisible(self.store.get("taskbar", False)); self.side.refresh()
 
     def retheme(self):
         f = QApplication.instance().property("base_font"); n = self.store.get("font_size", 0)
@@ -305,6 +341,8 @@ class Main(QMainWindow):
         for w in self.findChildren(QToolButton):
             if getattr(w, "_ic", None):
                 w.setIcon(icon(w._ic))
+        for r in self.ribbons + [w.ribbon for w in self.composers if getattr(w, "ribbon", None)]:
+            r.retheme()
         for a in self.findChildren(QAction):
             if getattr(a, "_ic", None):
                 a.setIcon(icon(a._ic))
@@ -513,6 +551,15 @@ class Main(QMainWindow):
             return n
         f and self.busy("Outlook-Datei wird gelesen …", work, lambda n: f"{n} Nachricht(en) importiert. Kalender und Kontakte bitte in Outlook als .ics und .csv speichern und getrennt importieren.")
 
+    def leave(self):
+        """Für die Aktualisierung ohne Rückfragen beenden; offene Texte werden vorher als Entwurf gespeichert."""
+        for w in list(self.composers):
+            try:
+                w.dirty and not w.empty() and w.save_draft(); w.dirty = False; w.close()
+            except Exception:
+                traceback.print_exc()
+        self.silent = self.quitting = True; [d.close() for d in self.findChildren(QDialog) if d.isVisible()]; self.close()
+
     def quit(self):
         self.quitting = True; self.close()
 
@@ -523,7 +570,7 @@ class Main(QMainWindow):
             if not w.close():
                 self.quitting = False; e.ignore(); return
         n = self.store.one("SELECT COUNT(*) FROM outbox WHERE status='wartet'")[0]
-        if n and not ask(self, "Beenden", f"{n} Nachricht(en) warten noch auf den Versand und werden erst beim nächsten Start gesendet. Trotzdem beenden?", "Beenden"):
+        if n and not self.silent and not ask(self, "Beenden", f"{n} Nachricht(en) warten noch auf den Versand und werden erst beim nächsten Start gesendet. Trotzdem beenden?", "Beenden"):
             self.quitting = False; e.ignore(); return
         self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
         self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
@@ -566,7 +613,7 @@ def listen(window, folder):
         c = v.nextPendingConnection()
 
         def read():
-            t = bytes(c.readAll()).decode("utf-8", "replace")[:20000]; window.show_up(); window.open_url(t)
+            t = bytes(c.readAll()).decode("utf-8", "replace")[:20000]; window.leave() if t == "beenden" else (window.show_up(), window.open_url(t))
         c.readyRead.connect(read); c.disconnected.connect(c.deleteLater); c.bytesAvailable() and read()
     v.newConnection.connect(new); v.listen(channel(folder)); return v
 
@@ -589,10 +636,16 @@ def probe(w, path):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("--probe", metavar="DATEI", help=argparse.SUPPRESS); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
+    p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("--quit", action="store_true", help="ein laufendes Zugpost beenden und warten, bis es zu ist"); p.add_argument("--probe", metavar="DATEI", help=argparse.SUPPRESS); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
     signal.signal(signal.SIGINT, signal.SIG_DFL); plat.startup(); QApplication.setDesktopFileName("zugpost"); app = QApplication(sys.argv[:1]); app.setWindowIcon(app_icon()); ev = Events(app); app.installEventFilter(ev); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
     from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
     tr = QTranslator(app); QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany)); tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)) and app.installTranslator(tr); app.setProperty("base_font", app.font())
+    if a.quit:
+        from .store import data_dir as where
+        d = where(); lock = QLockFile(str(d / "lock")); lock.setStaleLockTime(0)
+        if not lock.tryLock(100):
+            call_running(d, "beenden"); lock.tryLock(25000)
+        return 0
     if a.demo:
         import tempfile
         from .demo import fill

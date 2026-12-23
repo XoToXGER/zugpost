@@ -16,7 +16,10 @@ UninstallDisplayIcon={app}\Zugpost.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+DisableWelcomePage=no
+CloseApplications=force
+RestartApplications=no
+DisableDirPage=auto
 
 [Languages]
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
@@ -44,6 +47,38 @@ Root: HKCU; Subkey: "Software\Zugpost\Capabilities"; ValueType: string; ValueNam
 Root: HKCU; Subkey: "Software\Zugpost\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "E-Mail, Kalender, Kontakte, Aufgaben und Notizen"
 Root: HKCU; Subkey: "Software\Zugpost\Capabilities\URLAssociations"; ValueType: string; ValueName: "mailto"; ValueData: "Zugpost.mailto"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Zugpost"; ValueData: "Software\Zugpost\Capabilities"; Flags: uninsdeletevalue
+
+[Messages]
+de.WelcomeLabel1=Zugpost {#Version}
+
+[Code]
+function Installed: Boolean;
+begin
+  Result := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F0C52-5D0B-4B7A-9C55-2E1D7B0F4A11}_is1');
+end;
+
+procedure InitializeWizard;
+begin
+  if Installed then begin
+    WizardForm.Caption := 'Zugpost auf {#Version} aktualisieren';
+    WizardForm.WelcomeLabel2.Caption := 'Zugpost ist schon installiert und wird auf Version {#Version} aktualisiert.' + #13#10#13#10 + 'Ein laufendes Zugpost wird vorher beendet, angefangene Nachrichten werden als Entwurf gespeichert. Deine E-Mails, Kalender, Konten und Einstellungen bleiben erhalten.';
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := Installed and (PageID = wpSelectTasks);
+end;
+
+{ Laufendes Zugpost sauber beenden, bevor Dateien ersetzt werden }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\Zugpost.exe')) then
+    Exec(ExpandConstant('{app}\Zugpost.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
 
 [Run]
 Filename: "{app}\Zugpost.exe"; Description: "Zugpost starten"; Flags: nowait postinstall skipifsilent

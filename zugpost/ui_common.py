@@ -20,7 +20,7 @@ P = {
     "left": "M15 5l-7 7 7 7", "right": "M9 5l7 7-7 7", "plus": "M12 5v14M5 12h14", "print": "M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z", "lock": "M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3",
     "sign": "M4 19c4 0 3-9 6-9s0 8 3 8 2-4 4-4 1 3 3 3M4 22h16", "more": "M5 12h.1M12 12h.1M19 12h.1", "read": "M3 10l9-6 9 6v10H3zM3 10l9 6 9-6", "bold": "M7 4h6a4 4 0 0 1 0 8H7zM7 12h7a4 4 0 0 1 0 8H7z",
     "italic": "M10 4h8M6 20h8M14 4l-4 16", "underline": "M7 4v8a5 5 0 0 0 10 0V4M5 21h14", "list": "M9 6h11M9 12h11M9 18h11M4 6h.1M4 12h.1M4 18h.1", "link": "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
-    "bell": "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4", "sound": "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11", "bolt": "M13 3L5 14h6l-1 7 8-11h-6z", "broom": "M14 4l-3 8M7 12h9l2 9H4zM9 16v5M13 16v5", "view": "M3 5h18v14H3zM9 5v14M9 11h12", "spell": "M4 14L8 4l4 10M5.500 11h5M11 17l3 3 6-8",
+    "fold": "M6 14l6-6 6 6", "bell": "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4", "sound": "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11", "bolt": "M13 3L5 14h6l-1 7 8-11h-6z", "broom": "M14 4l-3 8M7 12h9l2 9H4zM9 16v5M13 16v5", "view": "M3 5h18v14H3zM9 5v14M9 11h12", "spell": "M4 14L8 4l4 10M5.500 11h5M11 17l3 3 6-8",
     "color": "M6 18L12 4l6 14M8 13h8M4 22h16", "undo": "M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-4", "image": "M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M16 9h.1", "drafts": "M5 3h10l4 4v14H5zM8 12h8M8 16h5", "filter": "M3 5h18l-7 8v6l-4 2v-8z",
 }
 _cache = {}
@@ -84,6 +84,9 @@ def apply_theme(mode):
       QTreeWidget#folders{{background:{c['window']}}} QTreeWidget#folders::item{{height:27px}} QHeaderView::section{{background:{c['window']};border:0;border-bottom:1px solid {c['line']};padding:5px 6px}}
       QListWidget::indicator:unchecked{{border:1px solid {c['dim']};border-radius:2px;width:11px;height:11px;background:{c['base']}}} QCheckBox::indicator:unchecked{{border:1px solid {c['dim']};border-radius:2px;width:11px;height:11px;background:{c['base']}}}
       QLineEdit,QComboBox,QSpinBox,QDateEdit,QTimeEdit,QDateTimeEdit{{padding:4px 6px;min-height:20px}} QStatusBar{{border-top:1px solid {c['line']}}} QStatusBar::item{{border:0}}
+      #ribbon{{background:{c['window']};border-bottom:1px solid {c['line']}}} #ribtabs::tab{{padding:5px 11px;border:0;border-bottom:2px solid transparent;color:{c['text']}}} #ribtabs::tab:selected{{border-bottom:2px solid {'#8fc3dc' if dark else c['hi']};color:{'#8fc3dc' if dark else c['hi']}}} #ribtabs::tab:hover{{background:{c['line']}}}
+      #ribline{{background:{c['line']};margin:6px 0}} QLabel#ribcap{{font-size:10px;color:{c['dim']};padding-bottom:2px}} QToolButton#ribbig{{padding:4px 6px 2px 6px;border-radius:4px}} QToolButton#ribsmall{{padding:3px 6px;border-radius:4px;text-align:left}} QToolButton#ribfile{{background:{c['hi']};color:white;border-radius:4px;padding:5px 14px;font-weight:600}} QToolButton#ribfile:hover{{background:#3b83a8}}
+      #ribbon QToolButton:checked{{background:{'#33505f' if dark else '#cfe2ec'}}}
       #rail{{background:{'#1c1f21' if dark else '#e4e8ea'};border-right:1px solid {c['line']}}} #rail QToolButton{{padding:9px;margin:2px 5px}} #bar{{background:{'#3a3426' if dark else '#fbf3dc'};border-bottom:1px solid {c['line']}}}
       #goodbar{{background:{'#25382a' if dark else '#e3f1e4'}}} #badbar{{background:{'#472b27' if dark else '#fae0db'}}} QLabel#h1{{font-size:18px;font-weight:600}} QLabel#dim{{color:{c['dim']}}}""")
     return dark

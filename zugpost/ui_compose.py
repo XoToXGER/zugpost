@@ -4,7 +4,7 @@ from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, Q
 from PySide6.QtGui import QAction, QColor, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import mailutil as mu, pgp, plat, ui_extra as X
+from . import mailutil as mu, pgp, plat, ui_extra as X, ui_ribbon as R
 from .ui_common import *
 
 
@@ -68,6 +68,10 @@ def sign_html(sig):
     return "<br>".join(html.escape(l) for l in sig.splitlines())
 
 
+def g_ribbon(s):
+    return s.get("ribbon", True)
+
+
 class Compose(QMainWindow):
     def __init__(self, main, account=None, to="", cc="", bcc="", subject="", quote=None, attachments=(), reply_to=None, headers=("", ""), draft_id=None, body_html=None, body_text=None, reply=False):
         super().__init__()
@@ -77,11 +81,12 @@ class Compose(QMainWindow):
         tb = QToolBar(); tb.setMovable(False); self.addToolBar(tb)
         s = QToolButton(); s.setObjectName("primary"); s.setText("Senden"); s.setIcon(icon("send", "#ffffff")); s.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); s.setToolTip(keys("Senden (Strg+Eingabe)"))
         s.clicked.connect(lambda: self.send()); tb.addWidget(s)
-        self.addAction(action(self, "Senden", None, self.send, "Ctrl+Return")) if g("ctrl_enter", True) else s.setToolTip("Senden"); self.addAction(action(self, "Nur Text einfügen", None, lambda: self.body.insertPlainText(QApplication.clipboard().text()), "Ctrl+Shift+V"))
+        self.addAction(action(self, "Senden", None, self.send, "Ctrl+Return")) if g("ctrl_enter", True) else s.setToolTip("Senden"); self.addAction(action(self, "Nur Text einfügen", None, self.paste_plain, "Ctrl+Shift+V"))
         tb.addAction(action(self, "Später senden", "clock", self.send_later)); tb.addSeparator()
         tb.addAction(action(self, "Datei anhängen", "attach", self.pick_files, "Ctrl+Shift+A")); tb.addAction(action(self, "Adressbuch", "people", lambda: X.AddressPicker(self).exec(), "Ctrl+Shift+B")); tb.addAction(action(self, "Rechtschreibung prüfen", "spell", self.check_spelling, "F7"))
         self.a_sign = action(self, "Mit PGP signieren", "sign", lambda v: None, check=True); self.a_enc = action(self, "Mit PGP verschlüsseln", "lock", self.enc_toggled, check=True)
-        if pgp.available():
+        self.has_pgp = pgp.available()
+        if self.has_pgp:
             tb.addAction(self.a_sign); tb.addAction(self.a_enc)
         more = button("more", "Weitere Optionen"); more.setPopupMode(QToolButton.InstantPopup); m = QMenu(more); more.setMenu(m)
         self.a_receipt = action(self, "Lesebestätigung anfordern", check=True); self.a_plain = action(self, "Nur Text senden", check=True)
@@ -90,10 +95,10 @@ class Compose(QMainWindow):
         g = QActionGroup(self)
         for v, t in ((1, "Hoch"), (0, "Normal"), (-1, "Niedrig")):
             a = QAction(t, g, checkable=True, checked=v == self.importance); a.triggered.connect(lambda _, v=v: setattr(self, "importance", v)); pm.addAction(a)
-        m.addActions([self.a_receipt, self.a_plain]); m.addAction("Nachrichtenoptionen …", lambda: X.MessageOptions(self).exec()); m.addSeparator(); self.sigs = m.addMenu("Signatur"); self.sigs.aboutToShow.connect(self.fill_signatures)
-        self.tpl = m.addMenu("Vorlage einfügen"); self.tpl.aboutToShow.connect(self.fill_templates)
+        m.addActions([self.a_receipt, self.a_plain]); m.addAction("Nachrichtenoptionen …", lambda: X.MessageOptions(self).exec()); m.addSeparator(); self.sigs = m.addMenu("Signatur"); self.sigs.aboutToShow.connect(lambda: self.fill_signatures())
+        self.tpl = m.addMenu("Vorlage einfügen"); self.tpl.aboutToShow.connect(lambda: self.fill_templates())
         m.addAction(action(self, "Als Vorlage speichern …", None, self.save_template)); m.addAction(action(self, "Entwurf speichern", None, lambda: self.save_draft(True), "Ctrl+S"))
-        tb.addWidget(more)
+        tb.addWidget(more); self.addActions([a for a in tb.actions() + m.actions() if not a.shortcut().isEmpty()]); self.tb = tb
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(12, 10, 12, 6); g = QGridLayout(); g.setVerticalSpacing(5); v.addLayout(g)
         self.frm = QComboBox()
         for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1 ORDER BY position,id"):
@@ -138,7 +143,21 @@ class Compose(QMainWindow):
             x.textChanged.connect(self.touch)
         self.body.textChanged.connect(self.touch); self.subj.textChanged.connect(lambda t: self.setWindowTitle(t or "Neue Nachricht"))
         self.timer = QTimer(self, interval=1000 * max(5, self.s.get("autosave", 30))); self.timer.timeout.connect(lambda: self.dirty and self.save_draft()); self.s.get("autosave", 30) and self.timer.start()
-        self.baseline = self.body.toPlainText()
+        self.baseline = self.body.toPlainText(); self.ribbon = None
+        if g_ribbon(self.s):
+            self.ribbon = R.Ribbon(main, "compose", R.compose_tabs(self)); self.setMenuWidget(self.ribbon); tb.hide()
+
+    def set_importance(self, v):
+        self.importance = v
+
+    def paste_plain(self):
+        self.body.insertPlainText(QApplication.clipboard().text())
+
+    def fill_signatures(self, m=None):
+        m = m or self.sigs; m.clear()
+        for k, t in [("acc", "Signatur des Kontos"), ("none", "Keine")] + [("n:" + n, n) for n in sorted(self.s.get("signatures", {}))]:
+            m.addAction(t, lambda k=k: (setattr(self, "named", k), self.swap_signature()))
+        m.addSeparator(); m.addAction("Signaturen verwalten …", lambda: self.main.settings("Signaturen"))
 
     def touch(self):
         self.dirty = True
@@ -156,11 +175,6 @@ class Compose(QMainWindow):
         if k is None:
             k = (self.s.get("sig_use", {}).get(str(a["id"])) or ["acc", "acc"])[int(self.is_reply)]
         return a["signature"] if k == "acc" else "" if k == "none" else self.s.get("signatures", {}).get(k[2:], "")
-
-    def fill_signatures(self):
-        self.sigs.clear()
-        for k, t in [("acc", "Signatur des Kontos"), ("none", "Keine")] + [("n:" + n, n) for n in sorted(self.s.get("signatures", {}))]:
-            self.sigs.addAction(t, lambda k=k: (setattr(self, "named", k), self.swap_signature()))
 
     def check_spelling(self, quiet=False):
         if not self.main.speller():
@@ -233,12 +247,12 @@ class Compose(QMainWindow):
         b.clicked.connect(lambda: (self.atts.remove(a), b.deleteLater(), self.touch()))
 
     # Vorlagen
-    def fill_templates(self):
-        self.tpl.clear()
+    def fill_templates(self, m=None):
+        m = m or self.tpl; m.clear()
         for t in self.s.all("SELECT * FROM templates ORDER BY name"):
-            self.tpl.addAction(t["name"], lambda t=dict(t): self.use_template(t))
-        if self.tpl.isEmpty():
-            self.tpl.addAction("Noch keine Vorlagen").setEnabled(False)
+            m.addAction(t["name"], lambda t=dict(t): self.use_template(t))
+        if m.isEmpty():
+            m.addAction("Noch keine Vorlagen").setEnabled(False)
 
     def use_template(self, t):
         if t["subject"] and not self.subj.text():

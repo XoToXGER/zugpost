@@ -222,6 +222,32 @@ class Fenster(unittest.TestCase):
         finally:
             ui_mail.QFileDialog.getSaveFileName = old
 
+    def test_menueband(self):
+        from zugpost import ui_ribbon as R; w, s = self.w, self.s; self.assertEqual(len(w.ribbons), 5); self.assertFalse(w.mail.tb.isVisible()); seen = set()
+        for k, _, tabs in R.MODULES:
+            for t, gs in tabs(w):
+                for g, cs in gs:
+                    for c in cs:
+                        self.assertIn(c.icon, R.U.P); self.assertNotIn(f"{k}/{t}/{g}/{c.name}", seen); seen.add(f"{k}/{t}/{g}/{c.name}"); self.assertTrue(c.go or c.menu); c.check and c.check(); c.when and c.when()
+        from PySide6.QtWidgets import QMenu; i = self.put("Band"); self.pick(i); QTest.qWait(80); r = w.ribbons[0]
+        for b in r.buttons:
+            if b.cmd.menu:
+                m = QMenu(); b.cmd.menu(m)
+        f = lambda n: next(b for b in r.buttons if b.cmd.name == n); self.assertTrue(QTest.qWaitFor(f("Antworten").isEnabled, 3000)); f = lambda n: next(b for b in w.ribbons[0].buttons if b.cmd.name == n); f("Anheften").click(); self.assertEqual(s.one("SELECT pinned FROM messages WHERE id=?", i)[0], 1); f("Archivieren").click(); self.assertEqual(self.folder(i), "archiveArchive"); QTest.qWait(80)
+        r.search.setText("band"); self.assertEqual(w.mail.q.text(), "band"); r.search.clear(); w.resize(700, 600); QTest.qWait(50); self.assertTrue(any(g.level == 2 for g in r.st.widget(0).groups)); w.resize(2600, 800); QTest.qWait(50); self.assertTrue(all(g.level == 0 for g in r.st.widget(0).groups)); w.resize(1240, 780)
+        h = w.rib.height(); r.toggle(); self.assertLess(w.rib.height(), h); r.clicked(0); self.assertEqual(w.rib.height(), h); r.used(); self.assertLess(w.rib.height(), h); r.toggle(); self.assertEqual(w.rib.height(), h)
+        s.set("ribbon_hidden", ["mail/Start/QuickSteps", "mail/Start/Antworten/Als Anlage"]); w.build_ribbon(); n = [b.cmd.name for b in w.ribbons[0].buttons]; self.assertNotIn("Erledigt", n); self.assertNotIn("Als Anlage", n); s.set("ribbon_hidden", []); s.set("ribbon", False); w.build_ribbon(); self.assertTrue(w.mail.tb.isVisible()); self.assertEqual(w.ribbons, []); w.go(1); w.go(0); s.set("ribbon", True); w.build_ribbon(); self.assertFalse(w.mail.tb.isVisible())
+        w.compose(to="a@x.de"); c = w.last_window; f = lambda n: next(b for b in c.ribbon.buttons if b.cmd.name == n); f("Wichtigkeit: hoch").click(); self.assertEqual(c.importance, 1); self.assertTrue(f("Wichtigkeit: hoch").isChecked()); f("Wichtigkeit: hoch").click(); self.assertEqual(c.importance, 0); f("Übermittlungsbestätigung").click(); self.assertTrue(c.opts["dsn"]); f("Bcc").click(); self.assertTrue(c.bcc.isVisible()); R.manual(w); [d.close() for d in w.findChildren(QDialog)]
+        for k in (2, 3, 4):
+            w.go(k); QTest.qWait(60)
+        t = s.insert("tasks", title="Band"); w.go(3); w.tasks.refresh(); w.tasks.t.selectRow(0); QTest.qWait(80); next(b for b in w.ribbons[3].buttons if b.cmd.name == "Erledigt").click(); self.assertEqual(s.one("SELECT done FROM tasks WHERE id=?", t)[0], 1); s.run("DELETE FROM tasks")
+
+    def test_kontoerkennung(self):
+        d = ui_settings.AccountDialog(self.w); h = lambda: (d.srv["imap"][0].text(), d.srv["smtp"][0].text(), d.auth.currentData()); d.show()
+        for a, want in (("a@gmail.com", ("imap.gmail.com", "smtp.gmail.com", "password")), ("a@gmx.de", ("imap.gmx.net", "mail.gmx.net", "password")), ("a@live.de", ("outlook.office365.com", "smtp-mail.outlook.com", "microsoft")), ("a@firma.example", ("", "", "password")), ("a@googlemail.com", ("imap.gmail.com", "smtp.gmail.com", "password"))):
+            d.w["email"].setText(a); self.assertEqual(h(), want); self.assertEqual(d.w["username"].text(), a)
+        self.assertFalse(d.srv["imap"][0].isVisible()); d.pw.setText("normales"); d.accept(); self.assertIn("App-Passwort", d.msg.text()); d.w["email"].setText("a@firma.example"); ui_mail.pick(d.prov, "google"); self.assertEqual(h()[0], "imap.gmail.com"); d.srv["imap"][0].setText("eigener.server"); d.w["email"].setText("b@gmx.de"); self.assertEqual(h()[0], "eigener.server"); d.reject()
+
     def test_zweiter_start(self):
         from PySide6.QtCore import QCoreApplication; import subprocess; v = A.listen(self.w, self.s.dir); r = subprocess.Popen([sys.executable, "-c", "import sys; from PySide6.QtCore import QCoreApplication; q = QCoreApplication([]); from zugpost.app import call_running; sys.exit(0 if call_running(sys.argv[1], 'mailto:neu@x.de?subject=Hallo') else 1)", str(self.s.dir)], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         e = time.time() + 30

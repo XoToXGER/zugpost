@@ -50,6 +50,21 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Zugpost reagiert nicht" }
           Get-Content probe\windows.json -Encoding utf8
           python packaging/bilder.py probe
+      - name: Aktualisierung über ein laufendes Zugpost
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Zugpost\Zugpost.exe"; $daten = "$env:LOCALAPPDATA\Zugpost"
+          Start-Process $exe; Start-Sleep 12
+          if (-not (Get-Process Zugpost -ErrorAction SilentlyContinue)) { throw "läuft nicht" }
+          Set-Content "$daten\merkzettel.txt" "bleibt"
+          $setup = (Get-Item dist\Zugpost-*-Windows.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$pwd\setup.log" -PassThru; $p.WaitForExit(180000) | Out-Null
+          Select-String -Path setup.log -Pattern "Zugpost.exe","PrepareToInstall","close","Installation process succeeded" | Select-Object -Last 12 | ForEach-Object { $_.Line }
+          if ($p.ExitCode -ne 0) { throw "Aktualisierung fehlgeschlagen: $($p.ExitCode)" }
+          if (Get-Process Zugpost -ErrorAction SilentlyContinue) { throw "altes Zugpost läuft noch" }
+          if (-not (Test-Path "$daten\zugpost.db") -or -not (Test-Path "$daten\merkzettel.txt")) { throw "Daten fehlen" }
+          $n = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -like "Zugpost*").Count; "Einträge in der Programmliste: $n"
+          if ($n -gt 1) { throw "doppelt installiert" }
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: probe-windows, path: probe, retention-days: 3}

@@ -46,7 +46,7 @@ class ContactDialog(QDialog):
 
 class PeoplePage(QWidget):
     def __init__(self, main):
-        super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neuer Kontakt", self.new)); tb.addSeparator(); tb.addWidget(button("people", "Neue Kontaktliste", self.new_list, "Neue Liste"))
+        super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); self.tb = tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neuer Kontakt", self.new)); tb.addSeparator(); tb.addWidget(button("people", "Neue Kontaktliste", self.new_list, "Neue Liste"))
         tb.addWidget(button("folder", "Aus vCard- oder CSV-Datei importieren", self.import_file, "Importieren")); tb.addWidget(button("archive", "Als vCard exportieren", self.export, "Exportieren")); tb.addWidget(spacer()); self.q = QLineEdit(placeholderText="Kontakte suchen"); self.q.setMaximumWidth(260); self.q.setClearButtonEnabled(True); self.q.textChanged.connect(self.refresh); tb.addWidget(self.q)
         sp = QSplitter(); v.addWidget(sp, 1); self.l = QListWidget(); self.l.currentItemChanged.connect(self.show_one); self.l.itemDoubleClicked.connect(lambda _: self.edit()); sp.addWidget(self.l); d = QWidget(); dv = QVBoxLayout(d); dv.setContentsMargins(28, 24, 28, 20); self.name, self.info = label("", "h1"), label("", wrap=True); self.info.setTextInteractionFlags(Qt.TextSelectableByMouse); dv.addWidget(self.name); dv.addWidget(self.info)
         self.btns = QWidget(); r = QHBoxLayout(self.btns); r.setContentsMargins(0, 12, 0, 0); r.setAlignment(Qt.AlignLeft); [r.addWidget(x) for x in (button("mail", "E-Mail schreiben", self.write, "E-Mail schreiben"), button("new", "Bearbeiten", self.edit, "Bearbeiten"), button("star", "Favorit umschalten", self.fav, "Favorit"), button("delete", "Löschen", self.delete, "Löschen"))]; dv.addWidget(self.btns); dv.addStretch(); sp.addWidget(d); sp.setSizes([320, 700]); self.refresh()
@@ -84,7 +84,7 @@ class PeoplePage(QWidget):
         return None, None
 
     def show_one(self, *_):
-        k, r = self.cur(); self.btns.setVisible(bool(r))
+        k, r = self.cur(); self.btns.setVisible(bool(r)); self.main.sync_ribbon()
         if not r:
             self.name.setText("Noch keine Kontakte" if not self.q.text() else "Nichts gefunden"); self.info.setText("Lege einen Kontakt an oder importiere eine vCard-Datei (.vcf)." if not self.q.text() else ""); return
         self.name.setText(r["name"])
@@ -122,6 +122,10 @@ class PeoplePage(QWidget):
     def write(self):
         k, r = self.cur(); e = json.loads(r["emails"]) if k == "c" else []
         self.main.compose(to=r["name"] if k == "list" else mu.formataddr_u((r["name"], e[0])) if e else "")
+
+    def meet(self):
+        k, r = self.cur(); e = json.loads(r["emails"]) if k == "c" else []; who = [(r["name"], e[0])] if e else [x for t in json.loads(r["members"]) for x in mu.split_addresses(t)] if k == "list" else []
+        self.main.go(1); self.main.cal.new_event(attendees=[dict(email=a, name=n, partstat="NEEDS-ACTION") for n, a in who])
 
     def fav(self):
         k, r = self.cur()
@@ -166,8 +170,8 @@ class TasksPage(QWidget):
     PR = [(1, "Hoch"), (0, "Normal"), (-1, "Niedrig")]
 
     def __init__(self, main):
-        super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Aufgabe", self.edit)); tb.addSeparator(); self.dn = QCheckBox("Erledigte anzeigen"); self.dn.toggled.connect(self.refresh); tb.addWidget(self.dn); tb.addWidget(spacer()); self.quick = QLineEdit(placeholderText="Schnell hinzufügen und Eingabe drücken"); self.quick.setMaximumWidth(340); self.quick.returnPressed.connect(self.add); tb.addWidget(self.quick)
-        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); v.addWidget(self.t); self.refresh()
+        super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); self.tb = tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Aufgabe", self.edit)); tb.addSeparator(); self.dn = QCheckBox("Erledigte anzeigen"); self.dn.toggled.connect(self.refresh); tb.addWidget(self.dn); tb.addWidget(spacer()); self.quick = QLineEdit(placeholderText="Schnell hinzufügen und Eingabe drücken"); self.quick.setMaximumWidth(340); self.quick.returnPressed.connect(self.add); tb.addWidget(self.quick)
+        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); v.addWidget(self.t); self.t.itemSelectionChanged.connect(main.sync_ribbon); self.refresh()
 
     def refresh(self, *_):
         self.rows = self.s.all("SELECT * FROM tasks" + ("" if self.dn.isChecked() else " WHERE done=0") + " ORDER BY done,due='',due,priority DESC,id"); self.t.blockSignals(True); self.t.setRowCount(len(self.rows)); td = date.today().isoformat()
@@ -196,25 +200,38 @@ class TasksPage(QWidget):
         if d.exec() and t.text().strip():
             kw = dict(title=t.text().strip(), due=du.date().toString("yyyy-MM-dd") if has.isChecked() else "", priority=p.currentData(), notes=n.toPlainText()); r and r["due"] != kw["due"] and kw.update(reminded=0); self.s.update("tasks", r["id"], **kw) if r else self.s.insert("tasks", msg_id=msg, **kw); self.refresh()
 
+    def row(self):
+        i = sorted({x.row() for x in self.t.selectedIndexes()}); return self.rows[i[0]] if i and i[0] < len(self.rows) else None
+
+    def toggle_done(self):
+        r = self.row(); r and (self.s.update("tasks", r["id"], done=1 - r["done"]), self.refresh())
+
+    def mail(self, r):
+        self.main.compose(subject="Aufgabe: " + r["title"], body_text=f"{r['title']}\n" + (f"Fällig: {date.fromisoformat(r['due']):%d.%m.%Y}\n" if r["due"] else "") + (f"\n{r['notes']}" if r["notes"] else ""))
+
+    def remove(self, r):
+        if ask(self, "Aufgabe löschen", f"„{r['title']}“ löschen?", "Löschen", danger=True):
+            self.s.run("DELETE FROM tasks WHERE id=?", r["id"]); self.refresh()
+
     def menu(self, p):
         i = self.t.itemAt(p)
         if i:
-            r = self.rows[i.row()]; m = QMenu(self); m.addAction("Bearbeiten", lambda: self.edit(r)); m.addAction("Per E-Mail senden", lambda: self.main.compose(subject="Aufgabe: " + r["title"], body_text=f"{r['title']}\n" + (f"Fällig: {date.fromisoformat(r['due']):%d.%m.%Y}\n" if r["due"] else "") + (f"\n{r['notes']}" if r["notes"] else "")))
+            r = self.rows[i.row()]; m = QMenu(self); m.addAction("Bearbeiten", lambda: self.edit(r)); m.addAction("Per E-Mail senden", lambda: self.mail(r))
             if r["msg_id"] and self.s.one("SELECT 1 FROM messages WHERE id=?", r["msg_id"]):
                 m.addAction("Zugehörige Nachricht öffnen", lambda: self.main.show_message(r["msg_id"]))
-            m.addAction("Löschen", lambda: ask(self, "Aufgabe löschen", f"„{r['title']}“ löschen?", "Löschen", danger=True) and (self.s.run("DELETE FROM tasks WHERE id=?", r["id"]), self.refresh())); m.exec(self.t.viewport().mapToGlobal(p))
+            m.addAction("Löschen", lambda: self.remove(r)); m.exec(self.t.viewport().mapToGlobal(p))
 
 
 class NotesPage(QWidget):
     def __init__(self, main):
-        super().__init__(); self.main, self.s, self.id = main, main.store, None; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Notiz", self.new)); tb.addWidget(button("delete", "Notiz löschen", self.delete)); tb.addWidget(spacer()); self.q = QLineEdit(placeholderText="Notizen suchen"); self.q.setMaximumWidth(260); self.q.textChanged.connect(self.refresh); tb.addWidget(self.q)
+        super().__init__(); self.main, self.s, self.id = main, main.store, None; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); self.tb = tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Notiz", self.new)); tb.addWidget(button("delete", "Notiz löschen", self.delete)); tb.addWidget(spacer()); self.q = QLineEdit(placeholderText="Notizen suchen"); self.q.setMaximumWidth(260); self.q.textChanged.connect(self.refresh); tb.addWidget(self.q)
         sp = QSplitter(); v.addWidget(sp, 1); self.l = QListWidget(); self.l.currentItemChanged.connect(self.show_one); sp.addWidget(self.l); self.e = QPlainTextEdit(); self.e.setFrameShape(QPlainTextEdit.NoFrame); self.e.setPlaceholderText("Notiz schreiben. Die erste Zeile wird der Titel."); self.e.document().setDocumentMargin(20); self.e.textChanged.connect(lambda: self.tm.start()); sp.addWidget(self.e); sp.setSizes([280, 740]); self.tm = QTimer(self, singleShot=True, interval=500); self.tm.timeout.connect(self.save); self.refresh()
 
     def refresh(self, *_):
         q = self.q.text(); self.l.blockSignals(True); self.l.clear(); row = -1
         for r in self.s.all("SELECT * FROM notes WHERE title||body LIKE ? ORDER BY modified DESC", f"%{q}%"):
             i = QListWidgetItem(icon("note"), r["title"] or "Leere Notiz"); i.setData(Qt.UserRole, r["id"]); i.setToolTip(long_date(r["modified"])); self.l.addItem(i); row = self.l.count() - 1 if r["id"] == self.id else row
-        self.l.setCurrentRow(row); self.l.blockSignals(False); self.e.setEnabled(row >= 0)
+        self.l.setCurrentRow(row); self.l.blockSignals(False); self.e.setEnabled(row >= 0); self.main.sync_ribbon()
         if row < 0:
             self.id = None; self.e.blockSignals(True); self.e.clear(); self.e.blockSignals(False); self.l.setCurrentRow(0) if self.l.count() else None
 

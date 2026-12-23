@@ -1,4 +1,4 @@
-# Zugpost 0.4
+# Zugpost 0.5
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.4.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.5.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.4.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.5.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.4.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.5.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -43,7 +43,7 @@ Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application S
 
 Auf dem Mac gilt ⌘ statt Strg. Abweichend sind ⇧⌘U für Gelesen/ungelesen und ⌥⌘1 bis 9 für QuickSteps.
 
-**Umstieg von einer älteren Version:** einfach darüber installieren. Zugpost ergänzt die vorhandene Datenbank beim ersten Start. Erstelle vorher eine Sicherung (Einstellungen > Daten).
+**Umstieg von einer älteren Version:** einfach darüber installieren, nichts vorher entfernen. Zugpost bitte vorher schließen, wenn du von 0.4 kommst. Zugpost ergänzt die vorhandene Datenbank beim ersten Start. Erstelle vorher eine Sicherung (Einstellungen > Daten).
 
 **Umzug auf einen anderen Rechner:** auf dem alten Rechner eine Sicherung erstellen und auf dem neuen zurückspielen. Das geht auch zwischen Windows, macOS und Linux. Passwörter musst du neu eingeben. Nutze danach nur einen der beiden Stände weiter: Die Rechner gleichen sich nicht untereinander ab, nur über deine Mailserver und Google.
 
@@ -67,7 +67,7 @@ Behalte dein bisheriges Programm parallel, bis du Zugpost einige Zeit geprüft h
 
 1. Im Google-Konto unter Sicherheit die Bestätigung in zwei Schritten einschalten.
 2. Unter https://myaccount.google.com/apppasswords ein App-Passwort erstellen.
-3. In Zugpost die Gmail-Adresse und das App-Passwort eintragen, nicht das normale Passwort.
+3. In Zugpost die Gmail-Adresse und das App-Passwort eintragen, nicht das normale Passwort. Die Server trägt Zugpost selbst ein.
 
 Zum Archivieren legt Zugpost in Gmail das Label „Archive“ an.
 
@@ -127,6 +127,12 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.5
+
+- **Menüband** mit eigenen Symbolen für E-Mail, Kalender, Kontakte, Aufgaben, Notizen und das Schreibfenster. Doppelklick auf einen Reiter klappt es ein. Anpassen unter Einstellungen > Menüband, zurück zur schmalen Leiste unter Einstellungen > Ansicht > Bedienung.
+- **Kontoeinrichtung:** Google Mail, Outlook.com, GMX, WEB.DE, T-Online und iCloud werden beim Eintippen der Adresse erkannt, die Server trägt Zugpost selbst ein. Für eigene Adressen bei Google Workspace wählst du unter „Anbieter“ Google Mail.
+- **Aktualisierung unter Windows:** Das neue Installationsprogramm beendet ein laufendes Zugpost und ersetzt die alte Version. Deine Daten bleiben.
 
 ## Neu in 0.3: Funktionen aus dem klassischen Outlook
 
