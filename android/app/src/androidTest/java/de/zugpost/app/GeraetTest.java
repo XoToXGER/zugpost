@@ -1,0 +1,97 @@
+package de.zugpost.app;
+
+import static org.junit.Assert.*;
+import android.app.*;
+import android.content.*;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.*;
+import android.provider.CalendarContract.*;
+import android.service.notification.StatusBarNotification;
+import android.webkit.WebView;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.chaquo.python.*;
+import java.io.*;
+import java.util.concurrent.*;
+import org.json.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.junit.runners.MethodSorters;
+
+/** Läuft auf einem echten Android: Kern, Schlüsselspeicher, Kalender, Benachrichtigungen, Oberfläche */
+@RunWith(AndroidJUnit4.class) @FixMethodOrder(MethodSorters.NAME_ASCENDING)
+public class GeraetTest {
+    static Instrumentation in; static Context c; static Core k; static Activity act;
+
+    @BeforeClass public static void auf() throws Exception {
+        in = InstrumentationRegistry.getInstrumentation(); c = in.getTargetContext(); String p = c.getPackageName();
+        for (String x : new String[]{"READ_CALENDAR", "WRITE_CALENDAR", "READ_CONTACTS"}) in.getUiAutomation().grantRuntimePermission(p, "android.permission." + x);
+        if (Build.VERSION.SDK_INT >= 33) in.getUiAutomation().grantRuntimePermission(p, "android.permission.POST_NOTIFICATIONS");
+        k = Core.get(c); k.api();
+    }
+    static String sh(String s) throws Exception { try (InputStream i = new ParcelFileDescriptor.AutoCloseInputStream(in.getUiAutomation().executeShellCommand(s))) { return new String(MainActivity.bytes(i)); } }
+    static JSONObject o() { return new JSONObject(); }
+    static Object call(String f, JSONObject a) throws Exception { JSONObject r = new JSONObject(k.call(f, a.toString())); assertTrue(f + ": " + r.optString("error"), r.getBoolean("ok")); return r.opt("data"); }
+    interface Ask { boolean ok() throws Exception; }
+    static void until(String t, Ask a) throws Exception { for (int i = 0; i < 200; i++) { if (a.ok()) return; Thread.sleep(150); } fail(t); }
+    static PyObject py(String code) { PyObject g = Python.getInstance().getModule("__main__").get("__dict__"); Python.getInstance().getBuiltins().callAttr("exec", code, g); return g; }
+    static File asset(String n) throws Exception { File f = new File(k.cache(), "in/" + n); f.getParentFile().mkdirs(); try (InputStream i = in.getContext().getAssets().open(n); OutputStream q = new FileOutputStream(f)) { MainActivity.copy(i, q); } return f; }
+    static String js(String s) throws Exception { CompletableFuture<String> f = new CompletableFuture<>(); in.runOnMainSync(() -> ((WebView) ((android.view.ViewGroup) ((android.view.ViewGroup) act.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0)).evaluateJavascript(s, f::complete)); return f.get(20, TimeUnit.SECONDS); }
+    static void bild(String n) throws Exception { Thread.sleep(1200); Bitmap b = in.getUiAutomation().takeScreenshot(); File d = c.getExternalFilesDir("bilder"); d.mkdirs(); try (OutputStream q = new FileOutputStream(new File(d, n + ".jpg"))) { b.compress(Bitmap.CompressFormat.JPEG, 82, q); } }
+
+    @Test public void a_kern() throws Exception {
+        py("from zugpost import net\nfrom zugpost.plat import ANDROID\nassert ANDROID\nassert net.secret_set('probe','geheim äöü €'), 'Schluesselspeicher'\nnet._memory.clear()\nassert net.secret_get('probe')=='geheim äöü €'\nnet.secret_del('probe')\nassert net.secret_get('probe') is None\nimport ssl,sqlite3,hashlib\nssl.create_default_context()\nassert ssl.create_default_context().cert_store_stats()['x509_ca']>0 or ssl.get_default_verify_paths().cafile, 'Zertifikate'\nimport datetime\nfrom zugpost import ical\nassert ical.local_tz_name()!='' ");
+        for (String f : c.getSharedPreferences("geheim", 0).getAll().keySet()) assertFalse(String.valueOf(c.getSharedPreferences("geheim", 0).getString(f, "")).contains("geheim"));
+        String z = java.util.TimeZone.getDefault().getID(); assertEquals(z, py("from zugpost import ical as I\nTZN=I.local_tz_name()").callAttr("get", "TZN").toString());
+    }
+
+    @Test public void b_sicherungVomPc() throws Exception {
+        String p = asset("pc.zugpost").getPath(); assertTrue(((JSONObject) call("restore", o().put("path", p))).getBoolean("password")); assertFalse(new JSONObject(k.call("restore", o().put("path", p).put("password", "falsch falsch").toString())).getBoolean("ok"));
+        assertTrue(((JSONObject) call("restore", o().put("path", p).put("password", "Garten Zaun Leiter"))).getBoolean("done")); assertTrue(call("notes", o()).toString().contains("Vom PC")); assertTrue(((JSONObject) call("list", o().put("q", "Hochbeete"))).getJSONArray("rows").length() > 0);
+        JSONObject b = (JSONObject) call("backup", o()); assertTrue(b.getBoolean("crypt")); assertTrue(b.getString("name").endsWith(".zugpost"));
+    }
+
+    @Test public void c_handykalender() throws Exception {
+        ContentValues v = new ContentValues(); v.put(Calendars.ACCOUNT_NAME, "kim@gmail.example"); v.put(Calendars.ACCOUNT_TYPE, android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL); v.put(Calendars.NAME, "kim"); v.put(Calendars.CALENDAR_DISPLAY_NAME, "kim@gmail.example"); v.put(Calendars.CALENDAR_COLOR, 0xff4f7f3a); v.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER); v.put(Calendars.OWNER_ACCOUNT, "kim@gmail.example"); v.put(Calendars.SYNC_EVENTS, 1); v.put(Calendars.VISIBLE, 1);
+        Uri u = Calendars.CONTENT_URI.buildUpon().appendQueryParameter(android.provider.CalendarContract.CALLER_IS_SYNCADAPTER, "true").appendQueryParameter(Calendars.ACCOUNT_NAME, "kim@gmail.example").appendQueryParameter(Calendars.ACCOUNT_TYPE, android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL).build(); long id = ContentUris.parseId(c.getContentResolver().insert(u, v)); String cal = "d" + id;
+        assertEquals(cal, ((JSONObject) call("calendars", o())).getString("default"));
+        save(ev("", "", "Kurs", "2027-03-01T18:00", "2027-03-01T19:00", cal, "FREQ=WEEKLY;COUNT=6"), "all"); JSONArray x = seh("Kurs"); assertEquals(6, x.length()); assertEquals("2027-03-29T18:00", x.getJSONObject(4).getString("a"));  // über die Zeitumstellung hinweg
+        JSONObject e = x.getJSONObject(1); save(ev(e.getString("id"), e.getString("key"), "Kurs neu", "2027-03-09T17:00", "2027-03-09T18:30", cal, ""), "one"); assertEquals(5, seh2("Kurs").length()); JSONArray n = seh("Kurs neu"); assertEquals(1, n.length()); assertEquals("2027-03-09T17:00", n.getJSONObject(0).getString("a")); assertEquals("2027-03-09T18:30", n.getJSONObject(0).getString("b"));
+        e = seh2("Kurs").getJSONObject(3); assertEquals("2027-03-29T18:00", e.getString("a")); JSONObject g = (JSONObject) call("event_get", o().put("id", e.getString("id")).put("key", e.getString("key"))); assertEquals(15, g.getInt("reminder")); save(ev(e.getString("id"), e.getString("key"), "Kurs spät", "2027-03-29T20:00", "2027-03-29T21:00", cal, g.getString("rrule")), "rest"); assertEquals(3, seh2("Kurs").length()); x = seh("Kurs spät"); assertEquals(2, x.length()); assertEquals("2027-04-05T20:00", x.getJSONObject(1).getString("a"));
+        e = seh2("Kurs").getJSONObject(1); call("event_delete", o().put("id", e.getString("id")).put("key", e.getString("key")).put("how", "one")); assertEquals(2, seh2("Kurs").length());
+        e = seh2("Kurs").getJSONObject(1); save(ev(e.getString("id"), e.getString("key"), "Kurs", "2027-03-22T19:00", "2027-03-22T20:00", cal, ((JSONObject) call("event_get", o().put("id", e.getString("id")).put("key", e.getString("key")))).getString("rrule")), "all"); assertEquals("2027-03-01T19:00", seh2("Kurs").getJSONObject(0).getString("a"));
+        JSONObject t = ev("", "", "Urlaub", "2027-04-10T00:00", "2027-04-13T00:00", cal, "").put("allday", true); save(t, "all"); e = seh("Urlaub").getJSONObject(0); assertEquals("2027-04-10T00:00", e.getString("a")); assertEquals("2027-04-13T00:00", e.getString("b")); assertTrue(e.getBoolean("allday"));
+        call("event_move", o().put("id", e.getString("id")).put("key", e.getString("key")).put("a", "2027-04-11T00:00").put("b", "2027-04-14T00:00")); assertEquals("2027-04-11T00:00", seh("Urlaub").getJSONObject(0).getString("a")); e = seh("Urlaub").getJSONObject(0); call("event_delete", o().put("id", e.getString("id")).put("key", e.getString("key")).put("how", "all")); assertEquals(0, seh("Urlaub").length());
+        e = seh2("Kurs").getJSONObject(0); call("event_delete", o().put("id", e.getString("id")).put("key", e.getString("key")).put("how", "all")); assertEquals(0, seh2("Kurs").length());
+    }
+    static JSONObject ev(String id, String key, String t, String a, String b, String cal, String r) throws Exception { return o().put("id", id).put("key", key).put("title", t).put("a", a).put("b", b).put("cal", cal).put("rrule", r).put("allday", false).put("loc", "").put("desc", "").put("reminder", 15).put("status", "busy").put("private", false).put("category", "").put("attendees", new JSONArray()); }
+    static void save(JSONObject v, String how) throws Exception { call("event_save", o().put("v", v).put("how", how)); }
+    static JSONArray seh(String t) throws Exception { JSONArray a = (JSONArray) call("events", o().put("lo", "2027-02-25").put("hi", "2027-04-30")), r = new JSONArray(); for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).getString("title").equals(t)) r.put(a.get(i)); return r; }
+    static JSONArray seh2(String t) throws Exception { return seh(t); }
+
+    @Test public void d_postUndHinweise() throws Exception {
+        asset("fake_mail.py"); py("import sys\nsys.path.insert(0,'" + new File(k.cache(), "in").getPath() + "')\nfrom fake_mail import Box, Server\nfrom zugpost import mailutil as mu\nV=Server('365')\nME='uli@firma.example'\nV.boxes[ME]=Box('INBOX','Sent','Drafts','Trash','Junk','Archive')\ndef put(t): V.boxes[ME].add('INBOX', mu.build(('Bo Lind','bo@x.example'),[('',ME)],[],[],t,'Hallo').as_bytes())\nput('Erste')");
+        JSONArray ports = new JSONArray(py("P=str(V.ports)").callAttr("get", "P").toString()); JSONObject d = o().put("email", "uli@firma.example").put("realname", "Uli").put("imap_host", "127.0.0.1").put("imap_port", ports.getInt(0)).put("imap_sec", "none").put("smtp_host", "127.0.0.1").put("smtp_port", ports.getInt(1)).put("smtp_sec", "none").put("save_sent", 1).put("sync_days", 30);
+        JSONObject r = (JSONObject) call("account_save", o().put("d", d).put("password", "geheim")); assertTrue(r.getBoolean("kept")); NotificationManager m = c.getSystemService(NotificationManager.class); until("Hinweis fehlt", () -> hin(m, "Erste")); Notification.Action[] a = null; for (StatusBarNotification s : m.getActiveNotifications()) if ("Erste".contentEquals(String.valueOf(s.getNotification().extras.getCharSequence("android.text")))) a = s.getNotification().actions; assertNotNull(a); assertEquals(3, a.length);
+        a[1].actionIntent.send(); until("Archivieren aus dem Hinweis", () -> "1".equals(py("N=str(len(V.boxes[ME].f['Archive']))").callAttr("get", "N").toString())); until("Hinweis bleibt stehen", () -> !hin(m, "Erste"));
+        String mail = "{\"account\":" + r.getInt("id") + ",\"to\":\"bo@x.example\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Vom Handy\",\"html\":\"<b>Hallo</b>\",\"text\":\"Hallo\\n\",\"atts\":[],\"headers\":[\"\",\"\"]}"; call("set", o().put("key", "undo_seconds").put("value", 0)); call("send", o().put("d", new JSONObject(mail))); until("Versand", () -> "1".equals(py("N=str(len(V.sent))").callAttr("get", "N").toString()));
+        // Wecker: Termin in Zugposts eigenem Kalender, Erinnerung kommt über AlarmManager
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.ROOT); long t = System.currentTimeMillis() / 60000 * 60000 + 6 * 60000; save(ev("", "", "Gleich los", f.format(new java.util.Date(t)), f.format(new java.util.Date(t + 3600000)), "l1", "").put("reminder", 5), "all"); for (int i = 0; i < 160 && !hin2(m, "Gleich los"); i++) Thread.sleep(1000); assertTrue("Erinnerung", hin2(m, "Gleich los"));
+        // Dienst mit offener Verbindung
+        in.getTargetContext(); sh("dumpsys deviceidle whitelist +" + c.getPackageName()); Fetch.schedule(c); until("Dienst", () -> Fetch.Live.on); assertTrue(sh("dumpsys jobscheduler " + c.getPackageName()).contains("Fetch"));
+    }
+    static boolean hin(NotificationManager m, String t) { for (StatusBarNotification s : m.getActiveNotifications()) if (t.contentEquals(String.valueOf(s.getNotification().extras.getCharSequence("android.text")))) return true; return false; }
+    static boolean hin2(NotificationManager m, String t) { for (StatusBarNotification s : m.getActiveNotifications()) if (t.contentEquals(String.valueOf(s.getNotification().extras.getCharSequence("android.title")))) return true; return false; }
+
+    @Test public void e_oberflaeche() throws Exception {
+        py("from zpdroid import api\nx=api.A.s.one(\"SELECT id FROM accounts WHERE email='uli@firma.example'\")\nx and api.A.m.remove_account(x[0])\napi.A.s.set('offline',True)"); assertTrue(call("export_contacts", o()).toString().contains("Kontakte.vcf"));
+        Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); act = in.startActivitySync(i); until("Oberfläche", () -> js("document.querySelectorAll('.mrw').length").matches("[1-9]\\d*")); assertEquals("true", js("IN_APP")); bild("1-handy-liste");
+        js("[...document.querySelectorAll('.mr')].find(e=>e.textContent.includes('Dachgarten')).click()"); until("Lesen", () -> js("(()=>{const f=document.querySelector('iframe');return !!(f&&f.contentDocument&&f.contentDocument.body.textContent.includes('Erde'))})()").equals("true")); bild("2-handy-lesen");
+        in.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); until("Zurück", () -> js("stack.length").equals("0")); js("module(1)"); until("Kalender", () -> js("document.querySelectorAll('.tg').length").equals("1")); bild("3-handy-kalender"); js("module(0);Settings.notify()"); bild("4-handy-einstellungen"); js("stack[0].close()");
+        // Schreiben über mailto: und Tastatur
+        act.startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:lena@example.com?subject=Hallo%20Lena"), c, MainActivity.class)); until("mailto", () -> js("!!Compose.last&&Compose.last.sub.value").equals("\"Hallo Lena\"")); in.runOnMainSync(() -> act.getCurrentFocus().requestFocus()); js("Compose.last.ed.focus()"); in.sendStringSync("Test"); until("Tippen", () -> js("Compose.last.ed.innerText").contains("Test")); bild("5-handy-schreiben"); js("Compose.last.p.close()");
+        // Tablet: gleiche App, größere Anzeige
+        sh("wm size 1600x2560"); sh("wm density 240"); Thread.sleep(2500); act.runOnUiThread(() -> act.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)); until("Menüband", () -> js("S.wide&&document.querySelectorAll('#rib .grp').length>4").equals("true")); js("[...document.querySelectorAll('.mr')].find(e=>e.textContent.includes('Winterlektüre')).click()"); until("Lesebereich", () -> js("document.querySelectorAll('#reader iframe').length").equals("1")); bild("6-tablet-mail"); js("setting('cal_view','week').then(()=>module(1))"); until("Woche", () -> js("document.querySelectorAll('.tg .col').length").equals("7")); bild("7-tablet-kalender"); js("setting('theme','dark').then(()=>{applyLook();module(0)})"); bild("8-tablet-dunkel");
+    }
+}
