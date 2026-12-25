@@ -13,14 +13,14 @@ android {
         targetSdk 35
         versionCode num[0] * 10000 + num[1] * 100 + num[2] + ((System.getenv("ZP_BUILD") ?: "0") as int)
         versionName ver
-        ndk { abiFilters "arm64-v8a", "x86_64" }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         fest { if (keyFile) { storeFile file(keyFile); storePassword System.getenv("ZP_KEYPASS"); keyAlias "zugpost"; keyPassword System.getenv("ZP_KEYPASS") } }
     }
     buildTypes {
-        release { minifyEnabled false; signingConfig keyFile ? signingConfigs.fest : signingConfigs.debug }
+        debug { ndk { abiFilters "arm64-v8a", "x86_64" } }
+        release { ndk { abiFilters "arm64-v8a" }; minifyEnabled false; signingConfig keyFile ? signingConfigs.fest : signingConfigs.debug }
     }
     testBuildType System.getenv("ZP_TEST_RELEASE") ? "release" : "debug"
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

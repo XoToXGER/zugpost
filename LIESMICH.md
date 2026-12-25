@@ -1,4 +1,4 @@
-# Zugpost 0.9
+# Zugpost 0.10
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.9.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.10.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.9.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.10.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.9.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.10.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -159,6 +159,18 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.10: Zugpost für Android
+
+Eine App für Handy und Tablet (Android 8 oder neuer, 64 Bit). Am Tablet im Querformat sieht sie aus wie am PC, mit Menüband, Ordnern, Liste und Lesebereich. Am Handy gibt es eine kompakte Ansicht mit Wischen.
+
+- **Installieren:** APK auf dem Gerät öffnen und die Installation aus dieser Quelle erlauben. Updates installierst du einfach darüber.
+- **Vom PC umziehen:** am PC eine Sicherung erstellen, aufs Gerät kopieren und unter Einstellungen > Sicherung zurückspielen. Verschlüsselte Sicherungen gehen auch. Nur die Passwörter trägst du neu ein.
+- **Kalender:** Zugpost zeigt und bearbeitet die Kalender des Geräts, zum Beispiel Google. Eine Google-Cloud-Einrichtung brauchst du dort nicht. An diese Termine erinnert die Kalender-App des Geräts.
+- **Sofort neue Mails:** Dafür hält ein Dienst die Verbindung offen, und Android zeigt eine stille Benachrichtigung. Alternativ alle 15 oder 60 Minuten.
+- **Passwörter** verschlüsselt der Schlüsselspeicher von Android.
+- **Nicht dabei:** Microsoft-Anmeldung (folgt), PGP, PST-Import, Google-Kalender über die Cloud-Schnittstelle, automatische Sicherung.
+- Regeln und automatische Antworten nur auf einem Gerät einschalten, sonst laufen sie doppelt.
 
 ## Neu in 0.9: Sicherungen mit Passwort
 
