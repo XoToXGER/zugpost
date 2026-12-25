@@ -3,6 +3,6 @@ import os, time
 
 
 def start(home, cache, tz, bridge):
-    os.environ.update(ZUGPOST_HOME=home, ZUGPOST_ANDROID="1", TZ=tz, HOME=home); time.tzset(); os.makedirs(home, exist_ok=True)
+    os.environ.update(ZUGPOST_HOME=home, ZUGPOST_ANDROID="1", TZ=tz, HOME=home); hasattr(time, "tzset") and time.tzset(); os.makedirs(home, exist_ok=True)
     from . import api
     api.start(bridge, cache); return api

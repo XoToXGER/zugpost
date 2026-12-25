@@ -72,7 +72,7 @@ def network():
 
 
 def timezone(name):
-    os.environ["TZ"] = name; time.tzset(); A.m.emit("calendar"); return tick()
+    os.environ["TZ"] = name; hasattr(time, "tzset") and time.tzset(); A.m.emit("calendar"); return tick()
 
 
 def background(seconds=45):
