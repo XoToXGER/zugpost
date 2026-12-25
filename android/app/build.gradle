@@ -1,0 +1,46 @@
+plugins { id "com.android.application"; id "com.chaquo.python" }
+
+def ver = (file("../../zugpost/__init__.py").text =~ /VERSION = "([\d.]+)"/)[0][1]
+def num = ver.tokenize(".").collect { it as int }
+def keyFile = System.getenv("ZP_KEYSTORE")
+
+android {
+    namespace "de.zugpost.app"
+    compileSdk 35
+    defaultConfig {
+        applicationId "de.zugpost.app"
+        minSdk 26
+        targetSdk 35
+        versionCode num[0] * 10000 + num[1] * 100 + num[2] + ((System.getenv("ZP_BUILD") ?: "0") as int)
+        versionName ver
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        fest { if (keyFile) { storeFile file(keyFile); storePassword System.getenv("ZP_KEYPASS"); keyAlias "zugpost"; keyPassword System.getenv("ZP_KEYPASS") } }
+    }
+    buildTypes {
+        release { minifyEnabled false; signingConfig keyFile ? signingConfigs.fest : signingConfigs.debug }
+    }
+    testBuildType System.getenv("ZP_TEST_RELEASE") ? "release" : "debug"
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+
+chaquopy {
+    defaultConfig { version = "3.13"; pyc { src = true } }
+    sourceSets { main { srcDirs = ["build/kern"] } }
+}
+
+// Kern des PC-Programms ohne Oberfläche, Handy-Teil und reine Python-Pakete an einen Ort legen
+tasks.register("kern", Exec) { workingDir "../.."; commandLine "python3", "android/kern.py", "android/app/build/kern" }
+preBuild.dependsOn "kern"
+tasks.configureEach { if (name.contains("PythonSources")) dependsOn "kern" }
+
+dependencies {
+    implementation "androidx.core:core:1.15.0"
+    implementation "androidx.webkit:webkit:1.12.1"
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
+    androidTestImplementation "androidx.test.uiautomator:uiautomator:2.3.0"
+}

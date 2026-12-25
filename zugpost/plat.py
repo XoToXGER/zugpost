@@ -2,6 +2,7 @@
 import os, re, shutil, subprocess, sys
 
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+ANDROID = bool(os.environ.get("ZUGPOST_ANDROID"))
 QUIET = {"creationflags": 0x08000000} if WIN else {}  # kein Konsolenfenster
 O_BINARY = getattr(os, "O_BINARY", 0)
 
@@ -19,6 +20,8 @@ def data_home():
 
 def timezone_name():
     """IANA-Name der Systemzeitzone oder None"""
+    if ANDROID:
+        return os.environ.get("TZ")
     try:
         from PySide6.QtCore import QTimeZone
         return bytes(QTimeZone.systemTimeZoneId()).decode()

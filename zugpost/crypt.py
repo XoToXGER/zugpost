@@ -5,6 +5,7 @@ Jede Datei hat einen eigenen Schlüssel (HKDF). Der Zähler im Nonce hält die R
 vertauschte, veränderte und abgeschnittene Dateien fallen dadurch auf."""
 import base64, hashlib, os
 from . import net
+from .plat import ANDROID
 
 MAGIC, CHUNK, TAG = b"ZUGPOST-SICHERUNG-1\n", 1 << 20, 16
 HEAD = len(MAGIC) + 48
@@ -23,6 +24,10 @@ def derive(password, salt=None):
 
 
 def cipher(master, head):
+    if ANDROID:
+        import hmac
+        from keyring import Gcm
+        prk = hmac.digest(head[-32:], master[16:], "sha256"); return Gcm(hmac.digest(prk, b"zugpost sicherung 1\x01", "sha256"))
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -52,7 +57,10 @@ class Reader:
         self.f, self.n, self.buf, self.done = f, 0, b"", False; self.head = f.read(HEAD); self.c = cipher(master, self.head); self.next = f.read(CHUNK + TAG); self.fill()
 
     def fill(self):
-        from cryptography.exceptions import InvalidTag
+        if ANDROID:
+            InvalidTag = ValueError
+        else:
+            from cryptography.exceptions import InvalidTag
         cur, self.next = self.next, self.f.read(CHUNK + TAG); self.done = not self.next
         try:
             self.buf += self.c.decrypt(self.n.to_bytes(11, "big") + bytes([self.done]), cur, self.head)
