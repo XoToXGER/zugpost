@@ -32,6 +32,12 @@ class T(unittest.TestCase):
         self.assertNotIn(b"geheim@", mu.strip_bcc(raw)); self.assertEqual(str(mu.parse(raw)["Bcc"]), "geheim@x.de")
         self.assertIn("Text äöü", mu.Content(mu.parse(mu.strip_bcc(raw))).text)
 
+    def test_dunkelstil(self):
+        """Dunkel-Stile in Mails dürfen auf weißem Grund nicht greifen, Text bleibt unberührt"""
+        from types import SimpleNamespace as N
+        h = mu.render_html(N(html='<style>:root{color-scheme:light dark}@media (prefers-color-scheme: dark){p{color:#fff!important}}</style><style media="(prefers-color-scheme:dark)">b{color:#fff}</style><p style="color-scheme:dark">color-scheme: dark</p>', text="", inline={}))[0]
+        self.assertNotIn("prefers-color-scheme", h); self.assertNotIn("light dark", h); self.assertIn(">color-scheme: dark</p>", h); self.assertEqual(h.count("color-scheme:light"), 3)
+
     def test_html_safe(self):
         raw = mk(html_body='<img src="https://t.example/p.gif"><script>x()</script><a href="https://a.de" onclick="y()">L</a><iframe src="x"></iframe><meta http-equiv=refresh content="0;url=http://b">')
         h, ext = mu.render_html(mu.Content(mu.parse(raw)))

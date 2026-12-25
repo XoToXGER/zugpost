@@ -139,6 +139,15 @@ CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'
        'img-src data:%s; font-src data:">')
 
 
+def on_paper(h):
+    """HTML-Mails erscheinen immer auf weißem Grund. Ihr eigener Dunkel-Stil würde dort weiße Schrift auf Weiß ergeben, deshalb gilt nur ihr heller."""
+    def css(t):
+        t = re.sub(r"(?i)prefers-color-scheme\s*:\s*dark", "max-width:0px", t); t = re.sub(r"(?i)prefers-color-scheme\s*:\s*light", "min-width:0px", t)
+        return re.sub(r"(?i)(?<![\w-])(?:supported-)?color-schemes?\s*:\s*[^;}\"'<>]+", "color-scheme:light", t)
+    h = re.sub(r"(?is)(<style\b[^>]*>)(.*?)(</style\s*>|\Z)", lambda m: m[1] + css(m[2]) + m[3], h)
+    return re.sub(r"(?s)<[a-zA-Z][^>]*color-scheme[^>]*>", lambda m: css(m[0]), h)
+
+
 def render_html(content, remote=False, dark=False):
     """Liefert (html, hatte_externe_inhalte). Skripte, Formulare und Rahmen werden entfernt."""
     if content.html:
@@ -150,9 +159,10 @@ def render_html(content, remote=False, dark=False):
         def cid(m):
             p = content.inline.get(html.unescape(m[1]))
             return f"data:{p[0]};base64,{base64.b64encode(p[1]).decode()}" if p and p[0].startswith("image/") else ""
+        h = on_paper(h)
         h = re.sub(r"cid:([^\"'\s>)]+)", cid, h)
         ext = bool(re.search(r"""(?is)(<img[^>]+src\s*=\s*["']?\s*(https?:)?//|url\(\s*["']?\s*(https?:)?//|background\s*=\s*["']?\s*https?:)""", h))
-        css = "body{margin:14px;font-family:sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}"
+        css = "html{color-scheme:light;background:#fff}body{margin:14px;font-family:sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}"
         return f'<html><head>{CSP % (" https: http:" if remote else "")}<style>{css}</style></head><body>{h}</body></html>', ext
     t = html.escape((content.text or "").replace("\r\n", "\n").replace("\r", "\n"))
     t = re.sub(r"(https?://[^\s<>\"]+[^\s<>\".,;:!?)])", r'<a href="\1">\1</a>', t)
