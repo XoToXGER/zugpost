@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.10.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.11.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.10.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.11.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.10.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.11.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -160,6 +160,14 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
 
+## Neu in 0.11 (nur Android)
+
+- **App-Sperre** mit Fingerabdruck, Gesicht oder Geräte-PIN. Gilt nur auf diesem Gerät und kommt nicht in die Sicherung.
+- **Kontoleiste** im Ordnermenü, Unterordner stehen unter ihrem Ordner und lassen sich einklappen.
+- **Kalender:** Monat mit Titeln und durchgehenden Balken, Wochenleiste über der Tagesansicht, Zeitzone je Termin.
+- **Einstellungen:** Suche und neun Akzentfarben.
+- **Microsoft-Konten vorbereitet:** Der Knopf ist ausgegraut, bis unter Einstellungen > Konten > Konto hinzufügen > Microsoft-Konto eine Client-ID steht. Es ist dieselbe Registrierung wie am PC (Gerätecode, keine Umleitungsadresse). Noch nicht mit einem echten Microsoft-Konto getestet.
+
 ## Neu in 0.10: Zugpost für Android
 
 Eine App für Handy und Tablet (Android 8 oder neuer, 64 Bit). Am Tablet im Querformat sieht sie aus wie am PC, mit Menüband, Ordnern, Liste und Lesebereich. Am Handy gibt es eine kompakte Ansicht mit Wischen.
@@ -169,7 +177,7 @@ Eine App für Handy und Tablet (Android 8 oder neuer, 64 Bit). Am Tablet im Quer
 - **Kalender:** Zugpost zeigt und bearbeitet die Kalender des Geräts, zum Beispiel Google. Eine Google-Cloud-Einrichtung brauchst du dort nicht. An diese Termine erinnert die Kalender-App des Geräts.
 - **Sofort neue Mails:** Dafür hält ein Dienst die Verbindung offen, und Android zeigt eine stille Benachrichtigung. Alternativ alle 15 oder 60 Minuten.
 - **Passwörter** verschlüsselt der Schlüsselspeicher von Android.
-- **Nicht dabei:** Microsoft-Anmeldung (folgt), PGP, PST-Import, Google-Kalender über die Cloud-Schnittstelle, automatische Sicherung.
+- **Nicht dabei:** PGP, PST-Import, Google-Kalender über die Cloud-Schnittstelle, automatische Sicherung.
 - Regeln und automatische Antworten nur auf einem Gerät einschalten, sonst laufen sie doppelt.
 
 ## Neu in 0.9: Sicherungen mit Passwort

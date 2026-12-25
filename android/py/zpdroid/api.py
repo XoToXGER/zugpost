@@ -1,5 +1,5 @@
 """Alles, was die Oberfläche aufrufen kann. Jede Funktion bekommt ein dict und liefert JSON-taugliche Daten."""
-import base64, html as H, json, os, re, shutil, tempfile, time, uuid
+import base64, html as H, json, os, re, shutil, tempfile, threading, time, uuid
 from datetime import date, datetime, timedelta
 from zugpost import VERSION, crypt, extras, ical, mailutil as mu, net, rules, sigcore as G
 from zugpost.store import Store, check_backup, restore_backup
@@ -8,7 +8,7 @@ from .motor import Motor
 
 F = {}
 STEPS = [dict(name="Erledigt", acts=[dict(do="read"), dict(do="done"), dict(do="archive")]), dict(name="Antworten und löschen", acts=[dict(do="reply"), dict(do="delete")]), dict(name="Team-E-Mail", acts=[dict(do="mail", value="")])]
-DEFAULTS = dict(theme="system", font=0, threads=True, groups=True, density=1, preview=2, swipe_left="trash", swipe_right="archive", after="list", undo_seconds=10, check_att=True, confirm_subject=True, quote_reply="indent", quote_forward="include", remote_images=False, receipt_policy="ask", fetch="push", notify=True, notify_hide=False, remind=True, task_remind=True, task_hour=9, holidays="", birthdays=True, device_calendar=True, device_contacts=True, default_reminder=15, cal_view="", week_no=True, cal_start=7, auto_invites="", keep_declined=False, mark_read=True, autoarchive=0, offline=False, search_trash=False, ribbon=True, layout="auto", invite_delete=False)
+DEFAULTS = dict(theme="system", font=0, threads=True, groups=True, density=1, preview=2, swipe_left="trash", swipe_right="archive", after="list", undo_seconds=10, check_att=True, confirm_subject=True, quote_reply="indent", quote_forward="include", remote_images=False, receipt_policy="ask", fetch="push", notify=True, notify_hide=False, remind=True, task_remind=True, task_hour=9, holidays="", birthdays=True, device_calendar=True, device_contacts=True, default_reminder=15, cal_view="", week_no=True, cal_start=7, auto_invites="", keep_declined=False, mark_read=True, autoarchive=0, offline=False, search_trash=False, ribbon=True, layout="auto", invite_delete=False, accent="", ms_client="")
 FREE = set(DEFAULTS) | {"device_hidden", "phone_calendar", "quiet_accounts", "blocked", "image_senders", "folded", "quicksteps", "asked_backup", "autoreply", "last_key"}
 
 
@@ -18,7 +18,7 @@ def api(fn):
 
 class App:
     def __init__(self):
-        self.s = self.m = self.b = None; self.undo = []; self.cache = ""
+        self.s = self.m = self.b = None; self.undo = []; self.cache = ""; self.ms = None
 
 
 A = App()
@@ -87,7 +87,7 @@ J = lambda rows: [dict(r) for r in rows]
 # --- Überblick ---------------------------------------------------------------
 @api
 def boot():
-    s = A.s; return dict(version=VERSION, settings={k: get(k) for k in FREE}, accounts=accounts(), folders=folders(), categories=J(s.all("SELECT * FROM categories")), quicksteps=s.get("quicksteps", STEPS), labels=dict(rules=dict(fields=rules.FIELDS, ops=rules.OPS, actions=rules.ACTIONS), states=extras.STATES, sig=dict(styles=G.STYLES, fonts=G.FONTS, fields=G.FIELDS)), crypt=bool(s.get("backup_crypt")))
+    s = A.s; return dict(version=VERSION, settings=dict({k: get(k) for k in FREE}, ms_client=ms_client()), accounts=accounts(), folders=folders(), categories=J(s.all("SELECT * FROM categories")), quicksteps=s.get("quicksteps", STEPS), labels=dict(rules=dict(fields=rules.FIELDS, ops=rules.OPS, actions=rules.ACTIONS), states=extras.STATES, sig=dict(styles=G.STYLES, fonts=G.FONTS, fields=G.FIELDS)), crypt=bool(s.get("backup_crypt")))
 
 
 def accounts():
@@ -101,12 +101,30 @@ def fname(f):
     return ROLE.get(f["role"]) or f["name"].split("/")[-1]
 
 
+def tree(fs):
+    """Unterordner direkt hinter ihren Elternordner stellen, auch unter den Posteingang; Ordner mit fester Aufgabe stehen immer oben"""
+    by = {f["name"].lower(): f for f in fs if f["sel"] or not f["role"]}; kids = {}
+    for f in fs:
+        up = f["name"]
+        while not f["role"] and "/" in up:
+            up = up.rsplit("/", 1)[0]
+            if up.lower() in by:
+                f["parent"] = by[up.lower()]["id"]; break
+        kids.setdefault(f["parent"], []).append(f)
+    out = []
+
+    def add(i, d):
+        for f in kids.get(i, []):
+            f["depth"] = d; out.append(f); add(f["id"], d + 1)
+    add(0, 0); return out
+
+
 @api
 def folders():
     s = A.s; un = {r[0]: (r[1], r[2]) for r in s.all("SELECT folder_id,SUM(seen=0),COUNT(*) FROM messages WHERE deleted=0 AND snooze_until=0 GROUP BY folder_id")}; out = []
     for a in s.all("SELECT * FROM accounts ORDER BY kind='local',position,id"):
-        fs = [dict(id=f["id"], name=f["name"], title=fname(f), role=f["role"], depth=f["name"].count("/") if not f["role"] else 0, unread=un.get(f["id"], (0, 0))[0] or 0, total=un.get(f["id"], (0, 0))[1], fav=f["favorite"], sel=f["selectable"]) for f in s.all("SELECT * FROM folders WHERE account_id=? AND role!='all' ORDER BY name COLLATE NOCASE", a["id"])]
-        fs.sort(key=lambda f: (list(ROLE).index(f["role"]) if f["role"] in ROLE else 9)); out.append(dict(id=a["id"], name=a["name"], local=a["kind"] == "local", folders=fs))
+        fs = [dict(id=f["id"], name=f["name"], title=fname(f), role=f["role"], depth=0, parent=0, unread=un.get(f["id"], (0, 0))[0] or 0, total=un.get(f["id"], (0, 0))[1], fav=f["favorite"], sel=f["selectable"]) for f in s.all("SELECT * FROM folders WHERE account_id=? AND role!='all' ORDER BY name COLLATE NOCASE", a["id"])]
+        fs.sort(key=lambda f: (list(ROLE).index(f["role"]) if f["role"] in ROLE else 9)); fs = tree(fs); out.append(dict(id=a["id"], name=a["name"], local=a["kind"] == "local", folders=fs))
     n = lambda q: s.one(q)[0]
     return dict(accounts=out, searches=J(s.all("SELECT * FROM searchfolders ORDER BY name")), unread=n("SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='inbox' AND m.seen=0 AND m.deleted=0 AND m.snooze_until=0"), snoozed=n("SELECT COUNT(*) FROM messages WHERE snooze_until>0 AND deleted=0"), flagged=n("SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.flagged=1 AND m.deleted=0 AND f.role NOT IN ('trash','junk')"), outbox=n("SELECT COUNT(*) FROM outbox"), failed=n("SELECT COUNT(*) FROM outbox WHERE status='Fehler'"))
 
@@ -842,13 +860,15 @@ def discover(email):
 @api
 def account_save(d, password=""):
     """Prüfen und speichern; das Passwort landet nur im Schlüsselspeicher des Geräts."""
-    s = A.s; i = d.get("id"); d = {k: d[k] for k in ("name", "email", "realname", "imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec", "username", "signature", "sync_days", "save_sent", "color") if k in d}; d["email"] = d["email"].strip()
+    s = A.s; i = d.get("id"); d = {k: d[k] for k in ("name", "email", "realname", "imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec", "username", "signature", "sync_days", "save_sent", "color", "auth", "oauth_client") if k in d}; ms = d.get("auth") == "microsoft"; d["email"] = d["email"].strip()
     if not mu.valid_address(d["email"]):
         raise Ask("Bitte eine gültige E-Mail-Adresse eintragen.")
     if not i and s.one("SELECT 1 FROM accounts WHERE kind='imap' AND email=? COLLATE NOCASE", d["email"]):
         raise Ask("Dieses Konto ist schon eingerichtet.")
+    if ms:
+        return ms_save(d, i)
     if "office365" in d["imap_host"] or "outlook" in d["smtp_host"]:
-        raise Ask("Microsoft-Konten kommen in einer späteren Version. Dafür fehlt noch die Client-ID.")
+        raise Ask("Microsoft erlaubt keine Anmeldung per Passwort. Dafür braucht Zugpost die Client-ID.")
     d["username"] = d.get("username", "").strip() or d["email"]; d["name"] = d.get("name", "").strip() or d["email"]; password = password.replace(" ", "") if "gmail" in d["imap_host"] else password; key = f"pw-{i or 0}"; old = net._memory.get(key)
     if not i and not password:
         raise Ask("Bitte das Passwort eintragen.")
@@ -863,6 +883,76 @@ def account_save(d, password=""):
     else:
         net._memory.pop(key, None); d.setdefault("color", ["#2f6f8f", "#b8412f", "#4f7f3a", "#76508f", "#a8761a"][s.one("SELECT COUNT(*) FROM accounts WHERE kind='imap'")[0] % 5]); i = s.insert("accounts", kind="imap", **d)
     kept = net.secret_set(f"pw-{i}", password) if password else True; A.m.sync([i]); return dict(id=i, kept=kept)
+
+
+# --- Microsoft-Konten -----------------------------------------------------------
+# Derselbe Weg wie am PC (Gerätecode), also auch dieselbe App-Registrierung und Client-ID. Ohne Client-ID bleibt der Knopf ausgegraut.
+def ms_client():
+    r = None if get("ms_client") else A.s.one("SELECT oauth_client FROM accounts WHERE oauth_client!='' LIMIT 1"); return get("ms_client") or (r[0] if r else "")
+
+
+@api
+def ms_begin(client, email):
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", client.strip()):
+        raise Ask("Das ist keine gültige Client-ID. Sie sieht so aus: 12345678-1234-1234-1234-123456789abc")
+    if not mu.valid_address(email.strip()):
+        raise Ask("Bitte zuerst die E-Mail-Adresse eintragen.")
+    r = net.ms_start(client.strip(), email.strip()); me = A.ms = dict(state="wait", token="", error="", client=client.strip(), email=email.strip().lower())
+
+    def wait():
+        end, step = time.time() + min(int(r.get("expires_in", 900)), 900), max(1, int(r.get("interval", 5))); bad = 0
+        while A.ms is me and time.time() < end:
+            time.sleep(step)
+            if A.ms is not me:
+                return
+            try:
+                t = net.ms_poll(me["client"], r["device_code"], me["email"]); bad = 0
+            except net.AuthError as e:
+                me.update(state="error", error=str(e)); break
+            except Exception as e:  # kurz ohne Netz, während der Browser offen ist
+                bad += 1
+                if bad < 12:
+                    continue
+                me.update(state="error", error=net.friendly(e)); break
+            if t:
+                me.update(state="ok", token=t); break
+        else:
+            me.update(state="error", error="Der Code ist abgelaufen. Bitte noch einmal anmelden.")
+        A.ms is me and A.m.emit("ms", ms_state())
+    threading.Thread(target=wait, daemon=True).start(); return dict(code=r["user_code"], url=r["verification_uri"])
+
+
+@api
+def ms_state():
+    return dict(state=A.ms["state"], error=A.ms["error"], email=A.ms["email"]) if A.ms else dict(state="", error="", email="")
+
+
+@api
+def ms_cancel():
+    A.ms = None
+
+
+def ms_save(d, i):
+    """Konto mit Microsoft-Anmeldung prüfen und speichern"""
+    s = A.s; d["username"] = d.get("username", "").strip() or d["email"]; d["name"] = d.get("name", "").strip() or d["email"]; t = A.ms if A.ms and A.ms["state"] == "ok" and A.ms["email"] == d["email"].lower() else None
+    if not t and not (i and net.secret_get(f"oauth-{i}")):
+        raise Ask("Bitte zuerst bei Microsoft anmelden.")
+    k = "neu" if t else i; old = s.one("SELECT oauth_client FROM accounts WHERE id=?", i or 0); d["oauth_client"] = t["client"] if t else old[0]; clear = lambda: (net._memory.pop("oauth-neu", None), net._tokens.pop("neu", None), net.secret_del("oauth-neu"))
+    if t:
+        net._tokens.pop("neu", None); net._memory["oauth-neu"] = t["token"]
+    try:
+        x = dict(d, id=k, owner=0, smtp_user=""); net.imap_connect(x).logout(); net.smtp_connect(x).quit()
+    except Exception:
+        t and (t.update(token=net.secret_get("oauth-neu") or t["token"]), clear()); raise
+    ref = net.secret_get("oauth-neu") if t else ""
+    if i:
+        s.update("accounts", i, **d); s.run("UPDATE accounts SET auth='microsoft',oauth_client=?,imap_host=?,smtp_host=?,smtp_user=? WHERE owner=?", d["oauth_client"], d["imap_host"], d["smtp_host"], d["username"], i)
+    else:
+        d.setdefault("color", ["#2f6f8f", "#b8412f", "#4f7f3a", "#76508f", "#a8761a"][s.one("SELECT COUNT(*) FROM accounts WHERE kind='imap'")[0] % 5]); i = s.insert("accounts", kind="imap", **d)
+    kept = True
+    if t:
+        kept = net.secret_set(f"oauth-{i}", ref); net._tokens.pop(i, None); clear(); A.ms = None
+    A.m.sync([i]); return dict(id=i, kept=kept)
 
 
 @api

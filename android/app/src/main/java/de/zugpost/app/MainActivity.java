@@ -27,12 +27,12 @@ import org.json.*;
 /** Zeigt die Oberfläche an und erledigt, was nur Android kann: Dateien, Drucken, Teilen, Berechtigungen */
 public class MainActivity extends Activity implements Core.Sink {
     static final String HOST = "zugpost.local", ORIGIN = "https://" + HOST;
-    private WebView w, printer; private FrameLayout root; private Core core; private JavaScriptReplyProxy js; private final Handler ui = new Handler(Looper.getMainLooper()); private final SparseArray<Object[]> waiting = new SparseArray<>(); private int seq = 100; private boolean ready; private JSONObject target; private TextToSpeech tts;
+    private WebView w, printer; private FrameLayout root; private Core core; private JavaScriptReplyProxy js; private final Handler ui = new Handler(Looper.getMainLooper()); private final SparseArray<Object[]> waiting = new SparseArray<>(); private int seq = 100; private boolean ready; private JSONObject target; private TextToSpeech tts; private Lock lock;
 
     @SuppressLint("SetJavaScriptEnabled") @Override protected void onCreate(Bundle b) {
         super.onCreate(b); core = Core.get(this); Notes.channels(this); root = new FrameLayout(this); setContentView(root); boolean dark = (getResources().getConfiguration().uiMode & 48) == 32; root.setBackgroundColor(dark ? 0xff25292c : 0xfff1f3f4);
         if (Build.VERSION.SDK_INT >= 30) { getWindow().setDecorFitsSystemWindows(false); root.setOnApplyWindowInsetsListener((v, i) -> { Insets x = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(x.left, x.top, x.right, x.bottom); return WindowInsets.CONSUMED; }); }
-        w = new WebView(this); root.addView(w, -1, -1); w.setBackgroundColor(0); WebSettings s = w.getSettings(); s.setJavaScriptEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); s.setSupportZoom(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false);
+        w = new WebView(this); root.addView(w, -1, -1); lock = new Lock(this, root, w); w.setBackgroundColor(0); WebSettings s = w.getSettings(); s.setJavaScriptEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); s.setSupportZoom(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & 2) != 0); w.setWebViewClient(new Client());
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) { TextView t = new TextView(this); t.setPadding(60, 200, 60, 60); t.setTextSize(17); t.setText("Bitte aktualisiere „Android System WebView“ im Play Store. Zugpost braucht eine neuere Version."); root.addView(t); return; }
         WebViewCompat.addWebMessageListener(w, "zp", Collections.singleton(ORIGIN), (view, m, origin, main, reply) -> { if (!main || m.getData() == null) return; js = reply; Core.sink = this; message(m.getData()); });
@@ -80,6 +80,8 @@ public class MainActivity extends Activity implements Core.Sink {
             case "save": start(id, new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime(a)).putExtra(Intent.EXTRA_TITLE, a.getString("name")), "save", own(a.getString("path"))); break;
             case "pick": start(id, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(a.optBoolean("images") ? "image/*" : "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, a.optBoolean("multiple")), "pick", null); break;
             case "read": core.run(() -> { try { File f = own(a.getString("path")); if (f.length() > 40_000_000) throw new IOException("Das Bild ist zu groß."); done(id, "data:" + mime(a) + ";base64," + android.util.Base64.encodeToString(bytes(new FileInputStream(f)), android.util.Base64.NO_WRAP)); } catch (Exception e) { fail(id, String.valueOf(e.getMessage())); } }); break;
+            case "lock": if ("set".equals(a.optString("what"))) lock.change(a, ok -> done(id, ok)); else done(id, lock.state()); break;
+            case "clipset": getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Code", a.getString("text"))); done(id, true); break;
             case "clipget": { ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip(); ClipData.Item t = c != null && c.getItemCount() > 0 ? c.getItemAt(0) : null; done(id, new JSONObject().put("html", t == null || t.getHtmlText() == null ? "" : t.getHtmlText()).put("text", t == null || t.getText() == null ? "" : t.getText().toString())); break; }
             case "print": printer = new WebView(this); printer.getSettings().setJavaScriptEnabled(false); printer.getSettings().setAllowFileAccess(false); { String t = a.getString("title"); printer.setWebViewClient(new WebViewClient() { boolean once; @Override public void onPageFinished(WebView v, String u) { if (once) return; once = true; getSystemService(PrintManager.class).print("Zugpost: " + t, v.createPrintDocumentAdapter(t), new PrintAttributes.Builder().build()); } @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; } }); } printer.loadDataWithBaseURL(null, a.getString("html"), "text/html", "utf-8", null); done(id, true); break;
             case "speak": speak(a.optString("text")); done(id, true); break;
@@ -101,7 +103,7 @@ public class MainActivity extends Activity implements Core.Sink {
     @Override public void onRequestPermissionsResult(int n, String[] p, int[] r) { Object[] x = waiting.get(n); waiting.remove(n); if (x != null) done((long) x[0], r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED); }
 
     @Override protected void onActivityResult(int n, int code, Intent d) {
-        Object[] x = waiting.get(n); waiting.remove(n); if (x == null) return; long id = (long) x[0]; if (x[1].equals("ask")) { done(id, true); return; }
+        if (lock.result(n, code)) return; Object[] x = waiting.get(n); waiting.remove(n); if (x == null) return; long id = (long) x[0]; if (x[1].equals("ask")) { done(id, true); return; }
         List<Uri> us = new ArrayList<>(); if (code == RESULT_OK && d != null) { if (d.getClipData() != null) for (int i = 0; i < d.getClipData().getItemCount(); i++) us.add(d.getClipData().getItemAt(i).getUri()); else if (d.getData() != null) us.add(d.getData()); }
         core.run(() -> { try {
             if (x[1].equals("save")) { if (us.isEmpty()) { done(id, false); return; } try (InputStream i = new FileInputStream((File) x[2]); OutputStream o = getContentResolver().openOutputStream(us.get(0), "wt")) { copy(i, o); } done(id, true); send("toast", "Gespeichert"); }
@@ -141,9 +143,11 @@ public class MainActivity extends Activity implements Core.Sink {
     }
     private void go(JSONObject o) { if (ready) send("open", o); else target = o; }
 
-    private void back() { if (ready) send("back", null); else moveTaskToBack(true); }
+    private void back() { if (ready && !lock.shut()) send("back", null); else moveTaskToBack(true); }
     @SuppressWarnings("deprecation") @Override public void onBackPressed() { back(); }
-    @Override protected void onResume() { super.onResume(); if (js != null) Core.sink = this; if (ready) send("resume", null); }
-    @Override protected void onPause() { if (ready) send("pause", null); super.onPause(); }
+    @Override protected void onStart() { super.onStart(); lock.start(waiting.size() > 0); }
+    @Override protected void onStop() { lock.stop(); super.onStop(); }
+    @Override protected void onResume() { super.onResume(); lock.resume(); if (js != null) Core.sink = this; if (ready) send("resume", null); }
+    @Override protected void onPause() { lock.hide(true); if (ready) send("pause", null); super.onPause(); }
     @Override protected void onDestroy() { if (Core.sink == this) Core.sink = null; if (tts != null) tts.shutdown(); root.removeAllViews(); w.destroy(); super.onDestroy(); }
 }

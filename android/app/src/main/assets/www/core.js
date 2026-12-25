@@ -31,7 +31,7 @@ if (!IN_APP) { (async () => { let n = (await (await fetch("/events?n=0")).json()
 async function devSys(fn, a) {
   window.sysLog = window.sysLog || []; window.sysLog.push([fn, a]);
   if (fn === "pick") return window.devFiles ? window.devFiles.splice(0) : new Promise(res => { const i = h("input", { type: "file", multiple: a.multiple }); i.onchange = async () => res(await Promise.all([...i.files].map(async f => (await fetch("/file/" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f })).json()))); i.click(); });
-  if (fn === "status") return { calendar: true, contacts: true, notify: true, battery: true, exact: true }; if (fn === "clipget") return window.devClip || { html: "", text: "" }; if (fn === "read") return window.devData || "";
+  if (fn === "status") return { calendar: true, contacts: true, notify: true, battery: true, exact: true }; if (fn === "lock") { const l = window.devLock = window.devLock || { on: false, after: 60, able: true }; if (a.what === "set") { "on" in a && (l.on = a.on); "after" in a && (l.after = a.after); return true; } return { ...l }; } if (fn === "clipget") return window.devClip || { html: "", text: "" }; if (fn === "read") return window.devData || "";
   return true;
 }
 
@@ -50,7 +50,7 @@ const isOpen = () => stack.length > 0;
 // Menü: [Text, Symbol, Funktion, {bad, on, sub}] oder "-"; am Handy von unten, am Tablet neben dem Knopf
 function menu(items, at, title) {
   items = items.filter(Boolean); const w = h("div", { cls: "sheetw" }), pop = S.tablet && at && at.getBoundingClientRect, box = h("div", { cls: pop ? "pop" : "sheet", role: "menu" }); if (pop) w.style.background = "transparent"; if (title) box.append(h("h3", {}, title)); let me;
-  for (const x of items) box.append(x === "-" ? h("hr") : h("button", { cls: "mi" + (x[3] && x[3].bad ? " bad" : "") + (x[3] && x[3].on ? " on" : ""), role: "menuitem", onclick: () => { me.close(); x[2] && x[2](); } }, x[3] && x[3].color ? h("i", { cls: "dot", style: { background: x[3].color } }) : x[1] && icon(x[1]), h("span", { cls: "t" }, x[0], x[3] && x[3].sub && h("small", {}, x[3].sub)), x[3] && x[3].on && icon("check")));
+  for (const x of items) box.append(x === "-" ? h("hr") : h("button", { cls: "mi" + (x[3] && x[3].bad ? " bad" : "") + (x[3] && x[3].dim ? " dim" : "") + (x[3] && x[3].on ? " on" : ""), role: "menuitem", onclick: () => { me.close(); x[2] && x[2](); } }, x[3] && x[3].color ? h("i", { cls: "dot", style: { background: x[3].color } }) : x[1] && icon(x[1]), h("span", { cls: "t" }, x[0], x[3] && x[3].sub && h("small", {}, x[3].sub)), x[3] && x[3].on && icon("check")));
   w.append(box); me = overlay(w);
   if (pop) { const r = at.getBoundingClientRect(), b = box.getBoundingClientRect(); box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + "px"; box.style.top = Math.max(8, r.bottom + 4 + b.height < innerHeight ? r.bottom + 4 : Math.max(8, innerHeight - b.height - 8)) + "px"; } return me;
 }

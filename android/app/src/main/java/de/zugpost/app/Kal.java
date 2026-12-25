@@ -76,7 +76,7 @@ final class Kal {
             if (!fresh) try (Cursor k = r.query(u, new String[]{Events.DTSTART, Events.RRULE, Events.EVENT_TIMEZONE}, null, null, null)) {
                 if (k == null || !k.moveToFirst()) return error("Diesen Termin gibt es nicht mehr.");
                 if (!s(k, 1).isEmpty() && key != 0) { long len = b - a; a = k.getLong(0) + a - key; b = a + len; }  // Änderung am angezeigten Termin auf den Beginn der Serie übertragen
-                if (!all && !s(k, 2).isEmpty() && !s(k, 2).equals("UTC")) v.put(Events.EVENT_TIMEZONE, s(k, 2));
+                if (!all && !d.optBoolean("zone") && !s(k, 2).isEmpty() && !s(k, 2).equals("UTC")) v.put(Events.EVENT_TIMEZONE, s(k, 2));
             }
             v.put(Events.DTSTART, a);
             if (rule.isEmpty()) { v.put(Events.DTEND, b); v.putNull(Events.RRULE); v.putNull(Events.DURATION); } else { v.put(Events.RRULE, rule); v.put(Events.DURATION, dur); v.putNull(Events.DTEND); }
