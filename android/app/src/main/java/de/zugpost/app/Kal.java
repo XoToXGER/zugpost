@@ -62,7 +62,7 @@ final class Kal {
         if (d.optBoolean("delete")) {
             ContentValues v = new ContentValues();
             if (how.equals("one")) { if (skip(r, u, key)) return "{}"; v.put(Events.ORIGINAL_INSTANCE_TIME, key); v.put(Events.STATUS, Events.STATUS_CANCELED); if (r.insert(ex, v) == null) return error("Der Termin ließ sich nicht löschen."); return "{}"; }
-            if (how.equals("rest")) { v.put(Events.RRULE, d.getString("oldrule")); return r.update(u, v, null, null) == 0 ? error("Der Termin ließ sich nicht löschen.") : "{}"; }
+            if (how.equals("rest")) { return !rule(r, u, d.getString("oldrule"))  ? error("Der Termin ließ sich nicht löschen.") : "{}"; }
             return r.delete(u, null, null) == 0 ? error("Diesen Termin gibt es nicht mehr.") : "{}";
         }
         boolean all = d.getBoolean("allday"); String rule = d.optString("rrule"); long a = d.getLong("begin"), b = d.getLong("end"); ContentValues v = new ContentValues();
@@ -72,7 +72,7 @@ final class Kal {
             v.put(Events.ORIGINAL_INSTANCE_TIME, key); v.put(Events.DTSTART, a); v.put(Events.DURATION, dur); Uri x = r.insert(ex, v); if (x == null) return error("Der Termin ließ sich nicht ändern."); n = ContentUris.parseId(x);
         } else {
             boolean fresh = id == 0 || how.equals("rest");
-            if (id != 0 && how.equals("rest")) { ContentValues o = new ContentValues(); o.put(Events.RRULE, d.getString("oldrule")); if (r.update(u, o, null, null) == 0) return error("Die Serie ließ sich nicht teilen."); }
+            if (id != 0 && how.equals("rest")) { if (!rule(r, u, d.getString("oldrule"))) return error("Die Serie ließ sich nicht teilen."); }
             if (!fresh) try (Cursor k = r.query(u, new String[]{Events.DTSTART, Events.RRULE, Events.EVENT_TIMEZONE}, null, null, null)) {
                 if (k == null || !k.moveToFirst()) return error("Diesen Termin gibt es nicht mehr.");
                 if (!s(k, 1).isEmpty() && key != 0) { long len = b - a; a = k.getLong(0) + a - key; b = a + len; }  // Änderung am angezeigten Termin auf den Beginn der Serie übertragen
@@ -86,6 +86,14 @@ final class Kal {
         r.delete(Reminders.CONTENT_URI, Reminders.EVENT_ID + "=?", new String[]{"" + n}); int m = d.optInt("reminder", -1);
         if (m >= 0) { ContentValues q = new ContentValues(); q.put(Reminders.EVENT_ID, n); q.put(Reminders.MINUTES, m); q.put(Reminders.METHOD, Reminders.METHOD_ALERT); r.insert(Reminders.CONTENT_URI, q); }
         return new JSONObject().put("id", n).toString();
+    }
+
+    /** Neue Wiederholungsregel. Android berechnet die Termine nur neu, wenn der Beginn mitgeschrieben wird. */
+    private static boolean rule(ContentResolver r, Uri u, String rule) {
+        try (Cursor k = r.query(u, new String[]{Events.DTSTART, Events.DURATION, Events.EVENT_TIMEZONE, Events.ALL_DAY}, null, null, null)) {
+            if (k == null || !k.moveToFirst()) return false;
+            ContentValues v = new ContentValues(); v.put(Events.RRULE, rule); v.put(Events.DTSTART, k.getLong(0)); v.put(Events.DURATION, k.getString(1)); v.put(Events.EVENT_TIMEZONE, k.getString(2)); v.put(Events.ALL_DAY, k.getInt(3)); return r.update(u, v, null, null) > 0;
+        }
     }
 
     /** Serien ohne Kennung vom Server (gerade angelegt oder nur auf dem Gerät) kennen in Android keine Ausnahmen: dort den Tag über EXDATE auslassen. */
