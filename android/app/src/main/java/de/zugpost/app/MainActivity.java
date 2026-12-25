@@ -70,7 +70,7 @@ public class MainActivity extends Activity implements Core.Sink {
 
     private void device(long id, String fn, JSONObject a) throws Exception {
         switch (fn) {
-            case "ready": ready = true; if (target != null) { send("open", target); target = null; } done(id, true); break;
+            case "ready": ready = true; w.requestFocus(); if (target != null) { send("open", target); target = null; } done(id, true); break;
             case "home": moveTaskToBack(true); done(id, true); break;
             case "theme": { boolean d = a.getBoolean("dark"); int c = d ? 0xff25292c : 0xfff1f3f4; root.setBackgroundColor(c); getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); int f = d ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR; getWindow().getDecorView().setSystemUiVisibility(f); done(id, true); break; }
             case "vibrate": w.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); done(id, true); break;

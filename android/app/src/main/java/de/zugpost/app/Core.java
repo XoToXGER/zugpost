@@ -31,7 +31,7 @@ public final class Core {
     private PowerManager.WakeLock awake;
 
     static synchronized Core get(Context c) { if (me == null) me = new Core(c.getApplicationContext()); return me; }
-    private Core(Context c) { this.c = c; app = c; }
+    private Core(Context c) { this.c = c; app = c; Notes.channels(c); }
 
     File cache() { return new File(c.getCacheDir(), "zp"); }
 
