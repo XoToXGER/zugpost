@@ -12,7 +12,7 @@ PRICE = {"claude-haiku-5-5": (.10, .50), "claude-sonnet-5-6": (2, 10)}  # USD je
 LEVEL = {"hoch": 1, "mittel": 0, "niedrig": -1}; NAME = {1: "Hoch", 0: "Mittel", -1: "Niedrig"}
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["gemeint", "aufgabe", "termin", "beginn", "ende", "ort", "titel", "frist", "wichtigkeit", "grund"], "properties": {
     "gemeint": {"type": "boolean", "description": "Ist die Nutzerin oder der Nutzer persönlich angesprochen?"}, "aufgabe": {"type": "boolean", "description": "Muss diese Person etwas tun?"},
-    "termin": {"type": "boolean", "description": "Geht es um ein Treffen, einen Anruf oder einen anderen Termin mit festem Tag, bei dem diese Person dabei sein soll?"}, "beginn": {"type": "string", "description": "JJJJ-MM-TTTHH:MM, ohne genannte Uhrzeit nur JJJJ-MM-TT, leer ohne Termin"}, "ende": {"type": "string", "description": "wie beginn, leer wenn nicht genannt"}, "ort": {"type": "string", "description": "Ort oder Adresse des Termins, sonst leer"},
+    "termin": {"type": "boolean", "description": "Geht es um ein Treffen, einen Anruf oder einen anderen Termin mit festem Tag, bei dem diese Person dabei sein soll?"}, "beginn": {"type": "string", "description": "Tag und Uhrzeit als JJJJ-MM-TTTHH:MM. Nur wenn in der ganzen Mail keine Uhrzeit steht: JJJJ-MM-TT. Leer ohne Termin"}, "ende": {"type": "string", "description": "wie beginn, leer wenn nicht genannt"}, "ort": {"type": "string", "description": "Ort oder Adresse des Termins, sonst leer"},
     "titel": {"type": "string", "description": "Kurzer Titel der Aufgabe (mit Verb) oder des Termins (mit wem oder was), höchstens 80 Zeichen, sonst leer"}, "frist": {"type": "string", "description": "JJJJ-MM-TT, leer ohne Frist in der Mail"},
     "wichtigkeit": {"type": "string", "enum": ["hoch", "mittel", "niedrig"]}, "grund": {"type": "string", "description": "Ein kurzer Satz, der die Bewertung begründet"}}}
 SYSTEM = """Du sortierst E-Mails für eine Person und erkennst, ob diese Person selbst etwas tun muss oder einen Termin hat.
@@ -22,7 +22,7 @@ Regeln:
 - Steht bei „Empfang“, dass mehrere Personen angeschrieben sind, zählt nur eine namentliche Ansprache dieser Person mit einer Bitte an sie.
 - Ein Termin ist ein Treffen, ein Anruf, ein Arztbesuch, eine Verabredung oder eine Einladung an die Person, wenn der Tag feststeht oder vorgeschlagen wird. Auch „Hast du am Samstag Zeit?“ ist ein Terminvorschlag.
 - Kein Termin sind Fristen, Zahlungs- und Lieferdaten, Werbung und Tage in der Vergangenheit. „Schick mir das bis Freitag“ ist eine Aufgabe mit Frist und kein Termin.
-- beginn und ende: Rechne Angaben wie „am Mittwoch um 15 Uhr“ mit den Tagen unter „Kalender“ in ein Datum um. Erfinde keine Uhrzeit.
+- beginn und ende: Rechne Angaben wie „am Mittwoch um 15 Uhr“ mit den Tagen unter „Kalender“ in ein Datum um. Die Uhrzeit steht oft in einem anderen Satz als der Tag, zum Beispiel „Hast du am 3. März Zeit? Wir starten um 18 Uhr.“ Suche in der ganzen Mail danach. Erfinde keine Uhrzeit.
 - Eingescannte Briefe: Rechnungen, Mahnungen, Anträge und Rückfragen von Behörden sind Aufgaben, die Frist ist das Zahlungsziel oder der genannte Stichtag. Einladungen und Vorladungen mit Tag sind Termine. Nenne im Titel den Absender des Briefs. Einzelne Buchstaben können falsch erkannt sein.
 - frist: nur, wenn die Mail eine Frist nennt. Rechne Angaben wie „bis Freitag“ vom Datum der Mail aus in ein Datum um.
 - wichtigkeit: hoch bei naher Frist oder ernsten Folgen, mittel bei normalen Bitten, niedrig bei Unverbindlichem.
@@ -307,8 +307,30 @@ def rate(store, kind, x):
         due = date.fromisoformat(line("frist", 10)); sent = datetime.fromtimestamp(x[0]["date"]).date(); due = due.isoformat() if sent <= due <= sent + timedelta(days=800) else ""
     except ValueError:
         due = ""
-    title = line("titel", 120); me = (kind in ("direkt", "scan") or j.get("gemeint") is True) and bool(title); a, b = span(line("beginn", 16), line("ende", 16), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
+    title = line("titel", 120); me = (kind in ("direkt", "scan") or j.get("gemeint") is True) and bool(title); a, b = span(*clock(line("beginn", 16), line("ende", 16), (x[0]["subject"] or "") + "\n" + x[2]), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
     return dict(task=event or me and j.get("aufgabe") is True, kind="event" if event else "task", a=a, b=b, place=line("ort", 200) if event else "", prio=LEVEL.get(line("wichtigkeit", 10).lower(), 0), title=title, due="" if event else due, why=line("grund", 300))
+
+
+TIME = r"(?:([01]?\d|2[0-4])(?:[:.]([0-5]\d))?\s*(?:uhr|h\b)(?:\s*([0-5]\d)\b(?!\s*(?:uhr|[.:]\d)))?|([01]?\d|2[0-3]):([0-5]\d)(?!\d))"
+RANGE = re.compile(r"(?i)(?<![\d.,:])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(?:uhr)?\s*(?:-|–|bis)\s*" + TIME)
+CLOCK = re.compile(r"(?i)(?<![\d.,:])" + TIME)
+
+
+def clocks(text):
+    """Uhrzeiten im Text: [(Beginn, Ende oder "")], jede nur einmal"""
+    hm = lambda h, m: f"{int(h) % 24:02d}:{int(m or 0):02d}"; pick = lambda g: hm(g[0], g[1] or g[2]) if g[0] else hm(g[3], g[4]); out = []
+    rest = RANGE.sub(lambda m: out.append((hm(m[1], m[2]), pick(m.groups()[2:]))) or " ", text)
+    return list(dict.fromkeys(out + [(pick(m.groups()), "") for m in CLOCK.finditer(rest) if pick(m.groups()) not in {t for p in out for t in p}]))
+
+
+def clock(a, b, text):
+    """Uhrzeit der KI am Text prüfen: Fehlt sie und nennt die Mail genau eine, wird sie ergänzt; steht gar keine in der Mail, ist sie erfunden"""
+    ts = clocks(text)
+    if len(a) > 10 and not ts and not re.search(r"(?i)\b(mittag|mitternacht|halb|viertel|drei\s?viertel|\d{1,2}\s?(?:am|pm)|(?:um|ab|gegen|so)\s+(?:\d{1,2}|ein|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b)", text):
+        return a[:10], b[:10]
+    if len(a) == 10 and len(ts) == 1 and b[:10] in ("", a):
+        return f"{a}T{ts[0][0]}", f"{a}T{ts[0][1]}" if ts[0][1] else ""
+    return a, b
 
 
 def span(a, b, sent):

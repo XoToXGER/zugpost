@@ -5,6 +5,10 @@
 - Android: Post scannen. Brief fotografieren, Zugpost liest den Text auf dem Gerät und legt ihn als PDF im Ordner „Post“ ab. Der PC macht daraus Vorschläge für Aufgaben und Termine.
 - „Post scannen“ gibt es auch als Kurzbefehl: lange auf das App-Symbol drücken.
 
+### Behoben
+
+- Terminvorschläge übernehmen die Uhrzeit auch dann, wenn sie in einem anderen Satz steht als der Tag. Erfundene Uhrzeiten fallen weg.
+
 ## 0.18.1 (27.12.2026)
 
 ### Neu

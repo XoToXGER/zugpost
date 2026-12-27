@@ -95,11 +95,18 @@ class Core(Base):
         """Termine erkennen, prüfen und eintragen; Fristen bleiben Aufgaben"""
         s, d = self.s, (datetime.now() + timedelta(days=3)).date(); D = d.isoformat(); n = (d + timedelta(days=1)).isoformat(); T = lambda **k: dict(YES, aufgabe=False, frist="", termin=True, **{**dict(beginn="", ende="", ort=""), **k})
         for k, w in ((dict(beginn=D + "T15:00"), (D + "T15:00", D + "T16:00")), (dict(beginn=D + " 15:00", ende=D + "T17:30"), (D + "T15:00", D + "T17:30")), (dict(beginn=D), (D, n)), (dict(beginn=D + "T15:00", ende=D + "T14:00"), (D + "T15:00", D + "T16:00")), (dict(beginn=D + "T15:00", ende="quatsch"), (D + "T15:00", D + "T16:00"))):
-            self.f.answer = T(**k); i = self.mail(); [h] = self.run_all(i); h = s.one("SELECT * FROM hints WHERE id=?", h); self.assertEqual((h["kind"], h["a"], h["b"], h["due"]), ("event", *w, ""), k); self.assertIn(f"{d:%d.%m.%Y}", ki.when(h))
+            self.f.answer = T(**k); i = self.mail("Treffen wir uns um 15 Uhr oder um 17:30 Uhr?"); [h] = self.run_all(i); h = s.one("SELECT * FROM hints WHERE id=?", h); self.assertEqual((h["kind"], h["a"], h["b"], h["due"]), ("event", *w, ""), k); self.assertIn(f"{d:%d.%m.%Y}", ki.when(h))
         for k in (dict(beginn="2001-01-01T10:00"), dict(beginn="morgen"), dict(beginn=""), dict(beginn="2999-01-01")):
-            self.f.answer = T(**k); i = self.mail(); self.assertEqual(self.run_all(i), [], k)
-        s.set("ai_auto", True); self.f.answer = T(beginn=D + "T15:00", ort="Büro\n2"); i = self.mail(); self.run_all(i); h = ki.of(s, i); self.assertEqual((h["status"], h["place"]), ("open", "Büro 2"), "Termine nie von selbst"); ki.accept(s, h["id"]); self.assertEqual(s.one("SELECT due FROM tasks")[0], D); t = self.f.got[-1][2]["messages"][0]["content"]; self.assertIn(f"{ki.WD[d.weekday()][:2]} {D}", t)
-        i = self.mail(); self.run_all(i); h = ki.of(s, i); ki.booked(s, h["id"], 7); self.assertEqual((ki.of(s, i)["status"], ki.of(s, i)["event_id"]), ("done", 7))
+            self.f.answer = T(**k); i = self.mail("Treffen wir uns um 15 Uhr oder um 17:30 Uhr?"); self.assertEqual(self.run_all(i), [], k)
+        s.set("ai_auto", True); self.f.answer = T(beginn=D + "T15:00", ort="Büro\n2"); i = self.mail("Treffen wir uns um 15 Uhr oder um 17:30 Uhr?"); self.run_all(i); h = ki.of(s, i); self.assertEqual((h["status"], h["place"]), ("open", "Büro 2"), "Termine nie von selbst"); ki.accept(s, h["id"]); self.assertEqual(s.one("SELECT due FROM tasks")[0], D); t = self.f.got[-1][2]["messages"][0]["content"]; self.assertIn(f"{ki.WD[d.weekday()][:2]} {D}", t)
+        i = self.mail("Treffen wir uns um 15 Uhr oder um 17:30 Uhr?"); self.run_all(i); h = ki.of(s, i); ki.booked(s, h["id"], 7); self.assertEqual((ki.of(s, i)["status"], ki.of(s, i)["event_id"]), ("done", 7))
+
+    def test_uhrzeit(self):
+        """Uhrzeiten der KI mit dem Text abgleichen"""
+        for t, w in (("Hast du am 16. Januar Zeit? Wir starten um 18 Uhr bei uns.", [("18:00", "")]), ("am 14.01.2027 um 9:30 Uhr", [("09:30", "")]), ("um 9.30 Uhr", [("09:30", "")]), ("von 18 bis 20 Uhr", [("18:00", "20:00")]), ("18:00–19:30 Uhr", [("18:00", "19:30")]), ("10 - 12.15 Uhr", [("10:00", "12:15")]), ("18 Uhr 30", [("18:30", "")]), ("Treffen 17:45", [("17:45", "")]), ("um 10 Uhr oder um 14 Uhr", [("10:00", ""), ("14:00", "")]), ("um 18 Uhr. Noch mal: 18:00 Uhr!", [("18:00", "")]), ("bis 15.01.2027, 84,20 EUR, Zimmer 12, 3:1 gewonnen", []), ("24 Uhr", [("00:00", "")])):
+            self.assertEqual(ki.clocks(t), w, t)
+        d = "2027-01-16"; self.assertEqual(ki.clock(d, "", "Wir starten um 18 Uhr"), (d + "T18:00", "")); self.assertEqual(ki.clock(d, d, "von 18 bis 20 Uhr"), (d + "T18:00", d + "T20:00")); self.assertEqual(ki.clock(d, "", "10 Uhr oder 14 Uhr"), (d, ""), "nicht raten"); self.assertEqual(ki.clock(d + "T15:00", "", "Hast du Samstag Zeit?"), (d, ""), "erfunden"); self.assertEqual(ki.clock(d + "T15:00", "", "um halb vier"), (d + "T15:00", "")); self.assertEqual(ki.clock(d, "2027-01-18", "um 18 Uhr"), (d, "2027-01-18"), "mehrere Tage")
+        D = (datetime.now() + timedelta(days=5)).date().isoformat(); self.f.answer = dict(YES, aufgabe=False, frist="", termin=True, beginn=D, ende="", ort="", titel="Grillen bei Jana"); i = self.mail("Hast du Samstag Zeit? Wir starten um 18 Uhr bei uns."); self.run_all(i); h = ki.of(self.s, i); self.assertEqual((h["a"], h["b"]), (D + "T18:00", D + "T19:00"))
 
     def test_auf_knopfdruck(self):
         """Ältere Mails prüfen, auch einsortierte; Geprüftes, Verworfenes und Fremdes nicht noch einmal"""
@@ -218,7 +225,7 @@ class Gui(Base):
                     return True
                 QTest.qWait(15); time.sleep(.003)
             self.fail("Zeit abgelaufen")
-        self.f.answer = dict(YES, aufgabe=False, frist="", termin=True, beginn=d + "T15:00", ende="", ort="Vereinsheim", titel="Treffen mit Eva"); i = self.mail(); self.mail("Rabatt", extra={"List-Unsubscribe": "<x>"}); w = A.Main(s); w.show(); w.engine.sync = lambda *a: None; w.engine.push_soon = lambda *a: None; m = w.mail
+        self.f.answer = dict(YES, aufgabe=False, frist="", termin=True, beginn=d + "T15:00", ende="", ort="Vereinsheim", titel="Treffen mit Eva"); i = self.mail("Kommst du am Samstag? Wir starten um 15 Uhr."); self.mail("Rabatt", extra={"List-Unsubscribe": "<x>"}); w = A.Main(s); w.show(); w.engine.sync = lambda *a: None; w.engine.push_soon = lambda *a: None; m = w.mail
         try:
             m.select_key(["unified"]); self.assertTrue(m.scan.isHidden()); m.select_key(["hints"]); self.assertFalse(m.scan.isHidden()); self.assertIn("Keine offenen", m.scan.t.text()); m.scan.b.click(); until(lambda: not m.scan.stop); self.assertIn("1 Vorschlag gefunden. 2 Mails durchgesehen, 1 davon", m.scan.t.text()); self.assertIn("Newsletter", m.scan.t.text()); self.assertEqual(m.ids(), [i])
             btn = lambda t: next(b for b in m.reader.aiw.findChildren(QToolButton) if b.text() == t); seen = []
