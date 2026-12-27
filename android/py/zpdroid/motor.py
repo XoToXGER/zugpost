@@ -8,6 +8,8 @@ class Motor:
     def __init__(self, store, bridge):
         self.s, self.b = store, bridge; self.stop = threading.Event(); self.running, self.again, self.idlers = {}, set(), {}
         self.lock = threading.RLock(); self.out = threading.Lock(); self.tick_lock = threading.Lock(); self.kick = threading.Event(); self.state, self.next_feeds, self.next_ics = {}, 0, 0; self.ai_run, self.ai_after, self.ai_state, self.reading = False, 0, "", lambda: 0
+        if store.get("ai_kind") == "local":  # die lokale KI gibt es nur am PC; ohne neue Zustimmung geht nichts an einen anderen Dienst
+            store.set("ai_on", False); store.set("ai_kind", "claude"); store.set("ai_own", False)
         for r in store.all("SELECT id FROM outbox WHERE status='sendet'"):
             store.update("outbox", r[0], status="Fehler", error="Zugpost wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht schon angekommen ist.")
         threading.Thread(target=self.loop, daemon=True).start()

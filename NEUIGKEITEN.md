@@ -1,3 +1,9 @@
+## 0.18.1 (in Arbeit)
+
+### Geändert
+
+- Android: Der KI-Assistent arbeitet nur noch mit Claude. Die lokale KI gibt es am PC. War sie in der App eingestellt, ist der KI-Assistent dort jetzt aus.
+
 ## 0.18.0 (27.12.2026)
 
 ### Neu

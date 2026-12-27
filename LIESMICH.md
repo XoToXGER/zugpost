@@ -171,7 +171,7 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 
 **„Keine KI gewünscht“:** Zugpost sucht den Satz selbst, bevor etwas an eine KI geht. Es zählt nur neu geschriebener Text. Zitate, Sätze aus eigenen Signaturen und Anleitungen wie „schreiben Sie bitte …“ gelten nicht als Widerspruch. Wer widerspricht, steht unter Einstellungen > KI-Assistent > Wünschen keine KI und bleibt dauerhaft außen vor, auch als Zitat in fremden Mails und beim Sortieren. Für Firmenmails sollte der Datenschutz der Firma prüfen, ob der Hinweis ausreicht.
 
-**Android:** Updates sucht die App beim Start, höchstens alle sechs Stunden. Für „Über Google anmelden“ brauchst du dieselbe Zugangsdatei wie am PC. KI-Assistent und Sortieren bitte nur auf einem Gerät einschalten. Eine eigene KI mit Ollama ist nur im eigenen Netz erreichbar, unterwegs warten die Mails.
+**Android:** Updates sucht die App beim Start, höchstens alle sechs Stunden. Für „Über Google anmelden“ brauchst du dieselbe Zugangsdatei wie am PC. KI-Assistent und Sortieren bitte nur auf einem Gerät einschalten. In der App arbeitet der KI-Assistent mit Claude, eine lokale KI gibt es nur am PC. Newsletter und bekannte Absender sortiert die App auch ohne KI.
 
 ## Neu in 0.16: Sicherheit und POP3 (PC)
 

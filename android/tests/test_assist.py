@@ -24,7 +24,7 @@ APK = os.urandom(400_000); KEY = Ed25519PrivateKey.generate(); U.KEY = base64.b6
 
 
 class H(http.server.BaseHTTPRequestHandler):
-    """GitHub, Ollama und Google in einem"""
+    """GitHub, Claude und Google in einem"""
     ver = apk = "99.1.0"; bad = False; prompts = []
 
     def log_message(self, *a): pass
@@ -38,23 +38,21 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out({"tag_name": "v" + H.ver, "body": f"## {H.ver}\n\n### Neu\n\n- Updates in der App\n\n## 0.0.1\n\n- Uralt", "assets": [{"name": n, "size": len(APK), "browser_download_url": u + "/d/" + n}, {"name": "Zugpost" + U.SIGN, "browser_download_url": u + "/d/s" + U.SIGN}]})
         if self.path.endswith(U.SIGN):
             t = json.dumps(dict(version=H.ver, dateien={n: dict(sha256=hashlib.sha256(APK).hexdigest(), groesse=len(APK))})); return self.out(dict(inhalt=t + (" " if H.bad else ""), signatur=base64.b64encode(KEY.sign(U.MARK + t.encode())).decode()))
-        if self.path == "/api/tags":
-            return self.out({"models": [{"name": "gross:12b"}]})
         self.out(APK)
 
     def do_POST(self):
         b = self.rfile.read(int(self.headers["content-length"]))
         if self.path == "/token":
             f = dict(urllib.parse.parse_qsl(b.decode())); seen.append(f); return self.out(dict(access_token=f"tok:{ME}", refresh_token="R1", expires_in=3600, scope=gcal.MAIL))
-        j = json.loads(b); H.prompts.append(j); p = j["messages"][1]["content"]
+        j = json.loads(b); H.prompts.append(j); p = j["messages"][-1]["content"]; j["format"] = j["output_config"]["format"]["schema"]; assert self.headers["Authorization"] == "Bearer sk-ant-probe"
         if "gruppen" in j["format"]["properties"]:
             r = dict(gruppen=[dict(nr=int(m[1]), ordner="Newsletter" if "news" in m[2] else "") for m in re.finditer(r"(?m)^(\d+)\. (.*)$", p)])
         else:
             r = dict(gemeint=True, aufgabe="bitte" in p.lower(), titel="Angebot prüfen", frist="", wichtigkeit="hoch", grund="Lena bittet dich um eine Rückmeldung.")
-        self.out({"message": {"content": json.dumps(r)}})
+        self.out({"content": [{"type": "text", "text": json.dumps(r)}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 100}})
 
 
-F = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); F.daemon_threads = True; threading.Thread(target=F.serve_forever, daemon=True).start(); BASE = f"http://127.0.0.1:{F.server_port}"; U.API, U.FILES, gcal.TOKEN = BASE + "/latest", BASE + "/d/", BASE + "/token"
+F = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); F.daemon_threads = True; threading.Thread(target=F.serve_forever, daemon=True).start(); BASE = f"http://127.0.0.1:{F.server_port}"; U.API, U.FILES, gcal.TOKEN = BASE + "/latest", BASE + "/d/", BASE + "/token"; ki.API = BASE + "/v1/messages"
 net.PRESETS["firma.example"] = ("127.0.0.1", V.ports[0], "none", "127.0.0.1", V.ports[1], "none"); put = lambda subj, text, frm, fl="", **k: V.boxes[ME].add("INBOX", mu.build(frm, [("Kim", ME)], [], [], subj, text, **k).as_bytes(), fl)
 threading.Thread(target=dev.serve, args=(PORT, B), daemon=True).start(); time.sleep(.5); api.A.m.emit("busy", False); done = 0
 
@@ -88,16 +86,18 @@ with sync_playwright() as p:
     except urllib.error.HTTPError as e: ok(e.code == 400, "falscher Zustand abgelehnt")
     ok(not api.A.g["token"], "noch nicht angemeldet"); [put(f"Ausgabe {i}", "Neues", ("Garten News", "news@garten.example"), fl="\\Seen") for i in range(6)]; put("Rechnung 1", "x", ("Strom", "rechnung@strom.example")); urllib.request.urlopen(q["redirect_uri"] + f"/?state={q['state']}&code=C1").read()
     a = until(lambda: s().one("SELECT * FROM accounts WHERE auth='google'")); ok(seen[0]["code"] == "C1" and seen[0]["code_verifier"], "PKCE"); ok(json.loads(net.secret_get(f"oauth-{a['id']}"))["refresh_token"] == "R1", "Anmeldung gespeichert"); ok(x.evaluate("sysLog.some(l=>l[0]=='hold'&&!l[1].on)"), "Dienst wieder normal"); api.F["discover"] = real; until(lambda: s().one("SELECT COUNT(*) FROM messages")[0] == 7); home()
-    # KI: eigener Server, Test, Vorschlag, anlegen, zurücknehmen
-    x.evaluate("void Settings.ai()"); R("combobox", re.compile("")).wait_for(); x.locator(".page select").nth(1).select_option("local"); until(lambda: x.get_by_placeholder(re.compile("11434")).count()); i = x.get_by_placeholder(re.compile("11434")); i.fill("http://ki.example.com:11434"); i.blur(); T("Ohne https").wait_for(); R("button", "OK").click(); i.fill(BASE); i.blur(); until(lambda: s().get("ai_url") == BASE); R("button", "Modell wählen").click(); T("gross:12b").click(); until(lambda: s().get("ai_local") == "gross:12b")
+    # KI: Schlüssel, Test, Vorschlag, anlegen, zurücknehmen
+    x.evaluate("void Settings.ai()"); R("combobox", re.compile("")).wait_for(); ok("Ollama" not in x.locator(".page").inner_text(), "keine lokale KI in der App"); x.get_by_placeholder(re.compile("sk-ant")).fill("sk-ant-probe")
     until(lambda: x.locator(".sw1 input").count() > 2); x.locator(".sw1 input").nth(1).check(); x.locator(".sw1 input").nth(0).check(); until(lambda: s().get("ai_on") and s().get("ai_accounts") == [a["id"]]); R("button", "Speichern und testen").click(); T("Funktioniert. Die Testmail ergab").wait_for(); done += 1; x.locator(".page .body").evaluate("e=>e.scrollTop=0"); shot("ki"); home()
     put("Angebot", "Hallo Kim,\n\nkannst du bitte das Angebot prüfen?\n\nLena", ("Lena Voss", "lena@voss.example")); put("Info", "Nur zur Kenntnis, Kim.", ("Bo", "bo@x.example")); api.A.m.sync(); until(lambda: s().one("SELECT 1 FROM hints WHERE status='open'")); ok(s().one("SELECT COUNT(*) FROM hints WHERE status='open'")[0] == 1, "nur die Bitte"); api.A.m.emit("changed"); time.sleep(.6)
     T("Angebot").click(); T("Lena bittet dich").wait_for(); shot("vorschlag"); R("button", "Aufgabe anlegen").click(); T("Aufgabe angelegt: Angebot prüfen").wait_for(); ok(s().one("SELECT title,priority FROM tasks")["priority"] == 1, "Aufgabe"); R("button", "Rückgängig").last.click(); until(lambda: not s().one("SELECT 1 FROM tasks")); done += 1; home()
     s().run("UPDATE hints SET status='open' WHERE msg_id=(SELECT id FROM messages WHERE subject='Angebot')"); x.evaluate("module(3)"); T("Vorschläge der KI (1)").wait_for(); shot("aufgaben"); R("button", "Bearbeiten").click(); x.locator(".page input").first.fill("Angebot Zaun prüfen"); R("button", "Speichern").click(); until(lambda: s().one("SELECT 1 FROM tasks WHERE title='Angebot Zaun prüfen'") and s().one("SELECT 1 FROM hints WHERE status='done'")); until(lambda: x.locator(".aibox").count() == 0); done += 1
     # Hinweis unter eigenen Mails, Widerspruch
     x.evaluate("void Compose.open({to:'bo@x.example'})"); until(lambda: "KI-Modell" in x.locator("#ed").inner_text()); done += 1; shot("hinweis"); home(); x.get_by_role("button", name="Verwerfen").count() and R("button", "Verwerfen").click(); n = len(H.prompts); put("Lieber nicht", "Kannst du bitte antworten? Keine KI gewünscht.", ("Ute", "ute@x.example")); api.A.m.sync(); until(lambda: s().get("ai_optout") == ["ute@x.example"]); ok(len(H.prompts) == n, "nichts an die KI"); r = json.loads(api.call("ai_set", json.dumps(dict(key="ai_notice", value="Hier hilft eine KI.")))); ok(not r["ok"], "Hinweis braucht den Satz")
-    # Ist die eigene KI nicht erreichbar, wartet die Mail
-    s().set("ai_url", "http://127.0.0.1:9"); put("Noch was", "Kim, bitte bis morgen.", ("Lena Voss", "lena@voss.example")); api.A.m.sync(); until(lambda: api.A.m.ai_state); ok(s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "wait", "wartet"); api.F["ai_set"]("ai_url", BASE); until(lambda: s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "open"); done += 1
+    # Ist die KI nicht erreichbar, wartet die Mail
+    ki.API = "http://127.0.0.1:9/"; put("Noch was", "Kim, bitte bis morgen.", ("Lena Voss", "lena@voss.example")); api.A.m.sync(); until(lambda: api.A.m.ai_state); ok(s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "wait", "wartet"); ki.API = BASE + "/v1/messages"; api.A.m.ai_reset(); until(lambda: s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "open"); done += 1
+    # Einstellungen mit lokaler KI, etwa aus einer Sicherung vom PC: aus, statt ungefragt zu Claude zu wechseln
+    q = api.Store(tempfile.mkdtemp()); q.set("ai_on", True); q.set("ai_kind", "local"); q.set("ai_own", True); m = api.Motor(q, B); ok((q.get("ai_on"), q.get("ai_kind"), q.get("ai_own")) == (False, "claude", False), "lokale KI aus"); m.stop.set(); m.kick.set()
     # Sortieren: Vorschlag, anlegen, rückgängig, neue Mail
     s().run("UPDATE messages SET seen=1"); home(); x.evaluate("Sorter.open()"); R("button", "Vorschläge machen").click(); T("wird neu angelegt").wait_for(); shot("sortieren"); ok("Newsletter" not in V.boxes[ME].f, "vorher nichts angelegt"); ok(not any("Neues" in json.dumps(q) for q in H.prompts if "gruppen" in json.dumps(q["format"])), "KI sieht beim Sortieren keinen Text"); T("Newsletter").click(); T("Garten News").wait_for(); x.locator(".card.p select").select_option("auto"); R("button", "6 Mails einsortieren").click(); T("6 Mails einsortiert.").wait_for(); until(lambda: len(V.boxes[ME].f.get("Newsletter", {})) == 6); done += 1
     R("button", "Rückgängig").click(); T("6 Mails zurückgelegt").wait_for(); until(lambda: len(V.boxes[ME].f["Newsletter"]) == 0); done += 1; home()

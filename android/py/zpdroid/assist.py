@@ -116,12 +116,12 @@ def google_save(d, i):
 
 
 # --- KI-Assistent ----------------------------------------------------------------
-AI = {"ai_on": bool, "ai_accounts": list, "ai_auto": bool, "ai_kind": str, "ai_model": str, "ai_limit": float, "ai_workspace": str, "ai_url": str, "ai_local": str, "ai_names": str, "ai_skip_private": bool, "ai_notify": bool, "ai_never": list, "ai_known": bool, "ai_optout": list, "ai_sign": bool, "ai_notice": str}
+AI = {"ai_on": bool, "ai_accounts": list, "ai_auto": bool, "ai_model": str, "ai_limit": float, "ai_workspace": str, "ai_names": str, "ai_skip_private": bool, "ai_notify": bool, "ai_never": list, "ai_known": bool, "ai_optout": list, "ai_sign": bool, "ai_notice": str}
 
 
 @api
 def ai_get():
-    s = A.s; g = s.get; return dict(on=g("ai_on", False), accounts=g("ai_accounts", []), auto=g("ai_auto", False), kind=g("ai_kind", "claude"), key=bool(net.secret_get("ai-key")), model=g("ai_model", ki.MODELS[0][0]), models=ki.MODELS, limit=g("ai_limit", 2), workspace=g("ai_workspace", ""), usage=ki.usage(s), url=g("ai_url", ""), local=g("ai_local", ""), names=g("ai_names", ""), skip_private=g("ai_skip_private", True), notify=g("ai_notify", False), never=g("ai_never", []), known=g("ai_known", False), optout=g("ai_optout", []), sign=g("ai_sign", True), notice=g("ai_notice", "") or ki.NOTICE, state=A.m.ai_state)
+    s = A.s; g = s.get; return dict(on=g("ai_on", False), accounts=g("ai_accounts", []), auto=g("ai_auto", False), key=bool(net.secret_get("ai-key")), model=g("ai_model", ki.MODELS[0][0]), models=ki.MODELS, limit=g("ai_limit", 2), workspace=g("ai_workspace", ""), usage=ki.usage(s), names=g("ai_names", ""), skip_private=g("ai_skip_private", True), notify=g("ai_notify", False), never=g("ai_never", []), known=g("ai_known", False), optout=g("ai_optout", []), sign=g("ai_sign", True), notice=g("ai_notice", "") or ki.NOTICE, state=A.m.ai_state)
 
 
 @api
@@ -134,11 +134,6 @@ def ai_set(key, value):
         if v and not ki.WISH.search(v):
             raise Ask("Der Text muss „keine KI gewünscht“ enthalten, sonst wissen Empfänger nicht, was sie schreiben sollen.")
         v = "" if v == ki.NOTICE else v
-    if key == "ai_url" and v:
-        try:
-            ki.local_url(v)
-        except ki.Pause as e:
-            raise Ask(str(e))
     if key == "ai_on" and v:
         A.s.set("ai_since", int(time.time()))
     A.s.set(key, v.strip() if isinstance(v, str) else v); A.m.ai_reset(); key == "ai_on" and A.m.emit("changed")
@@ -160,11 +155,6 @@ def _ai(fn, *a):
         raise Ask(str(e))
     except (ValueError, TypeError, KeyError, AttributeError):
         raise Ask("Die KI hat keine brauchbare Antwort geliefert. Ein größeres Modell hilft meistens.")
-
-
-@api
-def ai_models():
-    return _ai(ki.models, A.s)
 
 
 @api
