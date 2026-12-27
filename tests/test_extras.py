@@ -34,7 +34,7 @@ def setup():
     return s, a, f
 
 
-def warte(f, t=5):
+def warte(f, t=40):  # die Mac-Rechner bei GitHub sind manchmal sehr langsam
     e = time.time() + t
     while not f() and time.time() < e:
         QTest.qWait(20)
