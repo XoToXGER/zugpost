@@ -102,6 +102,19 @@ def samples(store, ids, n=4):
     return list(dict.fromkeys(out))
 
 
+LISTS = ("newsletter", "newsletters", "werbung", "infomails", "infopost")
+REAL = re.compile(r"(?i)rechnung|invoice|beleg|quittung|bestell|order|auftrag|liefer|versand|paket|sendung|buchung|booking|ticket|reservier|termin|zahlung|payment|mahnung|vertrag|konto|account|passwor|sicherheit|security|code|anmeld|login|kündig|verify|bestätig")
+
+
+def newsletter(store, ids):
+    """Eindeutige Newsletter an den Kopfzeilen erkennen, ohne KI: Alle Stichproben lassen sich abbestellen, und kein Betreff klingt nach etwas Persönlichem"""
+    for i in ids[:6]:
+        h = mu.parse(store.raw(i))
+        if not mu.hdr(h, "List-Unsubscribe").strip() or REAL.search(store.one("SELECT subject FROM messages WHERE id=?", i)[0] or ""):
+            return False
+    return bool(ids)
+
+
 def ask_ai(store, groups, names, may_add=True):
     """[(Name, Adresse, Anzahl, [Betreff])] -> [Ordnername oder '']"""
     safe = lambda t: re.sub(r"(?i)</?\s*mails\s*>", "", t or ""); size = 20 if store.get("ai_kind", "claude") == "local" else 40; out = []
@@ -132,16 +145,25 @@ def plan(store, aid, note=lambda t: None, stop=lambda: False, unread=False):
     for g in by.values():
         f, _ = known(store, aid, g["sender"])
         put(title[f], f, g) if f in title else todo.append(g)
+    slow = store.get("ai_kind", "claude") == "local"
+    if todo and (slow or not ai_ready(store, aid)):  # spart der KI auf dem eigenen Rechner viel Arbeit
+        nl = next((k for k in have if k.lower() in LISTS), "Newsletter"); rest = []
+        for g in todo:
+            if stop():
+                return [], total
+            put(nl, have.get(nl), g) if newsletter(store, g["ids"]) else rest.append(g)
+        todo = rest
     if todo and ai_ready(store, aid):
         todo.sort(key=lambda g: -len(g["ids"])); qs = []
         for g in todo[:600]:
             if stop():
                 return [], total
-            su = samples(store, g["ids"]); su and qs.append((g, (g["name"], g["sender"], len(g["ids"]), su)))
-        for a in range(0, len(qs), 40):
+            su = samples(store, g["ids"], 2 if slow else 4); su and qs.append((g, (g["name"], g["sender"], len(g["ids"]), su)))
+        step = 20 if slow else 40
+        for a in range(0, len(qs), step):
             if stop():
                 return [], total
-            note(f"Absender {a + 1} bis {min(a + 40, len(qs))} von {len(qs)}"); part = qs[a:a + 40]; bad = reserved(store, aid)
+            note(f"Absender {a + 1} bis {min(a + step, len(qs))} von {len(qs)} werden geprüft …"); part = qs[a:a + step]; bad = reserved(store, aid)
             for (g, _), n in zip(part, ask_ai(store, [q for _, q in part], [*have, *(x["name"] for x in out.values() if not x["fid"])])):
                 if n and n.lower() not in bad:
                     put(n, have.get(n), g)

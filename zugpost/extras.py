@@ -154,7 +154,7 @@ def scheduled_backup(store, now=None):
     d, key = backup_dir(store), crypt.key(store)
     if store.get("auto_backup_dir") and not os.path.isdir(d):
         raise OSError(f"Der Ordner „{d}“ ist nicht erreichbar.")
-    os.makedirs(d, mode=0o700, exist_ok=True); need = sum(f.stat().st_size for f in store.dir.rglob("*") if f.is_file())
+    os.makedirs(d, mode=0o700, exist_ok=True); need = sum(f.stat().st_size for f in store.dir.rglob("*") if f.is_file() and "ollama" not in f.relative_to(store.dir).parts[:1])
     if shutil.disk_usage(d).free < need + 200_000_000:
         raise OSError("Auf dem Datenträger ist zu wenig Platz frei.")
     name = f"Zugpost-Automatik-{now or datetime.now():%Y-%m-%d-%H%M%S}" + (crypt.SUFFIX if key else ".tar.gz"); tmp = os.path.join(d, name + ".teil")

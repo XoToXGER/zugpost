@@ -41,6 +41,12 @@ class Core(B):
     def test_ohne_ki(self):
         s = self.s; s.set("ai_accounts", []); f = self.fold("Bank"); [s.move(i, f) for i in self.bulk(4, ("Bank", "b@bank.example"))]; neu = self.bulk(1, ("Bank", "b@bank.example")); self.bulk(9, ("N", "n@n.example")); ps, rest = S.plan(s, self.a); self.assertEqual([(p["name"], p["senders"][0]["ids"]) for p in ps], [("Bank", neu)]); self.assertEqual(rest, 9); self.assertEqual(self.f.got, [])
 
+    def test_newsletter_ohne_ki(self):
+        s = self.s; li = {"List-Unsubscribe": "<https://x.example/ab>"}; s.set("ai_kind", "local"); s.set("ai_url", self.f.url); s.set("ai_local", "m"); self.f.answer = smart([("", "Kram")])
+        n = self.bulk(6, ("Blatt", "news@blatt.example"), "Angebote der Woche", extra=li); shop = self.bulk(6, ("Shop", "x@shop.example"), "Ihre Rechnung", extra=li); ps, _ = S.plan(s, self.a); by = {p["name"]: p for p in ps}
+        self.assertEqual(sorted(by["Newsletter"]["senders"][0]["ids"]), sorted(n)); self.assertEqual(sorted(by["Kram"]["senders"][0]["ids"]), sorted(shop)); self.assertNotIn("blatt", json.dumps(self.f.got)); self.assertIs(self.f.got[-1][2]["think"], False)
+        s.set("ai_on", False); self.assertEqual([p["name"] for p in S.plan(s, self.a)[0]], ["Newsletter"], "geht auch ohne KI"); f = self.fold("Werbung"); self.assertEqual(S.plan(s, self.a)[0][0]["fid"], f); self.assertEqual(self.bulk(0, ("", "")), [])
+
     def test_warum(self):
         s = self.s; self.assertIn("leer", S.why(s, self.a)); self.bulk(6, ("N", "n@n.example"), seen=0); t = S.why(s, self.a); self.assertIn("6 von 6 Mails sind ungelesen", t); self.assertNotIn("nicht eingeschaltet", t); self.assertIn("fand die KI", S.why(s, self.a, True)); s.set("ai_on", False); self.assertIn("nicht eingeschaltet", S.why(s, self.a, True))
 

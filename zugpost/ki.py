@@ -4,7 +4,7 @@ Ablauf: Vorfilter ohne KI -> Bist du gemeint? -> KI bewertet -> Vorschlag oder A
 Die KI bekommt nur Text und liefert nur Felder zurück. Senden, löschen oder verschieben kann sie nichts, auch wenn eine Mail das verlangt."""
 import ipaddress, json, re, time, urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta
-from . import extras, mailutil as mu, net
+from . import extras, mailutil as mu, net, plat
 
 API = "https://api.anthropic.com/v1/messages"
 MODELS = [("claude-haiku-5-5", "Haiku 5.5 (schnell und günstig)"), ("claude-sonnet-5-6", "Sonnet 5.6 (gründlicher, etwa 20-mal teurer)")]
@@ -259,10 +259,18 @@ def claude(store, text, system=None, schema=None):
     return next((x["text"] for x in reversed(r.get("content") or []) if x.get("type") == "text"), "")
 
 
+def base(store):
+    """Adresse der lokalen KI; die von Zugpost eingerichtete startet dabei, falls sie noch nicht läuft"""
+    if store.get("ai_own", False) and not plat.ANDROID:
+        from . import ollama
+        return ollama.ensure(store)
+    return local_url(store.get("ai_url", ""))
+
+
 def models(store, url=None):
     """Installierte Modelle der lokalen KI (Ollama)"""
     try:
-        return sorted(m["name"] for m in call(local_url(store.get("ai_url", "") if url is None else url) + "/api/tags", timeout=8).get("models", []))
+        return sorted(m["name"] for m in call((base(store) if url is None else local_url(url)) + "/api/tags", timeout=8).get("models", []))
     except urllib.error.HTTPError as e:
         raise Later(f"Dort antwortet kein Ollama ({e.code}).") from e
 
@@ -271,8 +279,9 @@ def local(store, text, system=None, schema=None):
     model = store.get("ai_local", "")
     if not model:
         raise Pause("Wähle in den Einstellungen ein Modell für die lokale KI.")
+    oss = "gpt-oss" in model  # kann das Nachdenken nur kürzen, nicht abschalten
     try:
-        r = call(local_url(store.get("ai_url", "")) + "/api/chat", {"model": model, "stream": False, "format": schema or SCHEMA, "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2500 if schema else 1500}, "messages": [{"role": "system", "content": (system or SYSTEM) + "\nAntworte nur mit JSON nach diesem Schema: " + json.dumps(schema or SCHEMA, ensure_ascii=False)}, {"role": "user", "content": text}]}, timeout=300)
+        r = call(base(store) + "/api/chat", {"model": model, "stream": False, "think": "low" if oss else False, "format": schema or SCHEMA, "options": {"temperature": 0, "num_ctx": 8192, "num_predict": (2500 if schema else 1500) + 2500 * oss}, "messages": [{"role": "system", "content": (system or SYSTEM) + "\nAntworte nur mit JSON nach diesem Schema: " + json.dumps(schema or SCHEMA, ensure_ascii=False)}, {"role": "user", "content": text}]}, timeout=300)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise Pause(f"Das Modell „{model}“ ist in Ollama nicht installiert.") from e

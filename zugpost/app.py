@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, plat, rules, sorter, ui_extra as X, ui_ribbon as R, update
+from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, ollama, plat, rules, sorter, ui_extra as X, ui_ribbon as R, update
 from .store import Store, data_dir, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -756,7 +756,7 @@ class Main(QMainWindow):
         n = self.store.one("SELECT COUNT(*) FROM outbox WHERE status='wartet'")[0]
         if n and not self.silent and not ask(self, "Beenden", f"{n} Nachricht(en) warten noch auf den Versand und werden erst beim nächsten Start gesendet. Trotzdem beenden?", "Beenden"):
             self.quitting = False; e.ignore(); return
-        self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
+        ollama.halt(); self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
         self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
 
 

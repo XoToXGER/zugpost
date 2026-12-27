@@ -4,7 +4,7 @@ from datetime import date
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
-from . import ki, mailutil as mu, net
+from . import ki, mailutil as mu, net, ollama
 from .ui_common import *
 
 COLOR = {1: ("#b8412f", "#f08a72"), 0: ("#9a6a12", "#e0b050"), -1: ("#66747b", "#9aa6ac")}
@@ -64,7 +64,7 @@ class Panel(QFrame):
 
 
 CLAUDE = "Übertragen werden an Anthropic: Absendername, Betreff, Datum, der Text der Mail, ein kurzes Stück der zitierten Nachricht, die Namen der Anhänge, dein Name und die Titel offener Aufgaben aus derselben Unterhaltung. Nie übertragen werden die Anhänge selbst und verschlüsselte Mails."
-LOCAL = "Deine Mails verlassen dein eigenes Netz nicht. Du brauchst das kostenlose Programm Ollama (ollama.com) mit einem installierten Modell und einen kräftigen Rechner. Kleine Modelle liegen öfter daneben."
+LOCAL = "Deine Mails verlassen dein eigenes Netz nicht. Zugpost richtet die KI auf Wunsch auf diesem PC ein, oder du trägst ein vorhandenes Ollama ein. Am besten geht es mit einer guten Grafikkarte. Kleine Modelle liegen öfter daneben."
 
 
 def hint(t=""):
@@ -79,7 +79,7 @@ def page(dlg, l):
         i = QListWidgetItem(a["name"] + (f"  ({a['email']})" if a["email"] != a["name"] else "")); i.setData(Qt.UserRole, a["id"]); i.setCheckState(Qt.Checked if a["id"] in have else Qt.Unchecked); acc.addItem(i)
     acc.setMaximumHeight(28 * max(1, min(5, len(rs))) + 10); f.addRow("Diese Konten prüfen", acc); f.addRow("", hint("Nur angehakte Konten werden geprüft. Bei Firmenmails muss deine Firma zugestimmt haben."))
     mode = combo([(False, "Nur vorschlagen, ich bestätige"), (True, "Aufgaben automatisch anlegen")], s.get("ai_auto", False)); mode.currentIndexChanged.connect(lambda: s.set("ai_auto", mode.currentData())); f.addRow("Arbeitsweise", mode); f.addRow("", hint("Stehst du nur in Kopie, bleibt es immer beim Vorschlag."))
-    dlg.part(f, "Welche KI?"); kind = combo([("claude", "Claude (über das Internet)"), ("local", "Lokale KI mit Ollama (auf deinem Rechner)")], s.get("ai_kind", "claude")); f.addRow("KI", kind); info = hint(); f.addRow("", info); st = hint(); st.setObjectName("")
+    dlg.part(f, "Welche KI?"); kind = combo([("claude", "Claude (über das Internet)"), ("local", "Lokale KI (auf deinem Rechner oder im eigenen Netz)")], s.get("ai_kind", "claude")); f.addRow("KI", kind); info = hint(); f.addRow("", info); st = hint(); st.setObjectName("")
 
     def say(t, good=None):
         st.setText(t); st.setStyleSheet("" if good is None else f"color:{('#8fd19e' if is_dark() else '#2f6b3a') if good else color(1)}")
@@ -89,11 +89,30 @@ def page(dlg, l):
     mo = combo(ki.MODELS, s.get("ai_model", ki.MODELS[0][0])); mo.currentIndexChanged.connect(lambda: s.set("ai_model", mo.currentData())); cf.addRow("Modell", mo); lim = QDoubleSpinBox(); lim.setRange(0, 500); lim.setDecimals(2); lim.setSuffix(" USD"); lim.setSpecialValueText("Keine Grenze"); lim.setValue(s.get("ai_limit", 2)); lim.valueChanged.connect(lambda v: s.set("ai_limit", round(v, 2))); cf.addRow("Höchstens im Monat", lim); us = label("", "dim"); cf.addRow("Dieser Monat", us)
     ws = QLineEdit(s.get("ai_workspace", ""), placeholderText="nur, wenn Claude danach fragt"); ws.editingFinished.connect(lambda: s.set("ai_workspace", ws.text().strip())); cf.addRow("Workspace-ID", ws)
     # Lokal
-    lw = QWidget(); lf = QFormLayout(lw); lf.setContentsMargins(0, 0, 0, 0); lf.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow); url = QLineEdit(s.get("ai_url", ""), placeholderText="http://127.0.0.1:11434"); url.editingFinished.connect(lambda: s.set("ai_url", url.text().strip())); lf.addRow("Adresse", url); lm = QComboBox(); s.get("ai_local") and lm.addItem(s.get("ai_local"), s.get("ai_local")); lm.currentIndexChanged.connect(lambda: lm.currentData() and s.set("ai_local", lm.currentData())); lr = QHBoxLayout(); lr.addWidget(lm, 1); find = QPushButton("Modelle suchen"); lr.addWidget(find); lf.addRow("Modell", lr)
+    lw = QWidget(); lf = QFormLayout(lw); lf.setContentsMargins(0, 0, 0, 0); lf.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow); url = QLineEdit(s.get("ai_url", ""), placeholderText="http://127.0.0.1:11434"); url.editingFinished.connect(lambda: other()); own = label(""); lf.addRow("Auf diesem PC", own); oh_ = QHBoxLayout(); mk = QPushButton("KI auf diesem PC einrichten …"); mk.setObjectName("primary"); oh_.addWidget(mk); dl = QPushButton("Entfernen …"); oh_.addWidget(dl); oh_.addStretch(); lf.addRow("", oh_); lf.addRow("Andere Adresse", url); lm = QComboBox(); s.get("ai_local") and lm.addItem(s.get("ai_local"), s.get("ai_local")); lm.currentIndexChanged.connect(lambda: lm.currentData() and s.set("ai_local", lm.currentData())); lr = QHBoxLayout(); lr.addWidget(lm, 1); find = QPushButton("Modelle suchen"); lr.addWidget(find); lf.addRow("Modell", lr)
     f.addRow(cw); f.addRow(lw); test = QPushButton("Speichern und testen"); test.setMaximumWidth(220); f.addRow("", test); f.addRow("", st)
 
     def state():
         k = bool(net.secret_get("ai-key")); key.setPlaceholderText("Gespeichert, hier nur zum Ändern eintragen" if k else "sk-ant-…"); rm.setEnabled(k); u = ki.usage(s); us.setText(f"{u['n']} Anfragen, etwa {u['usd']:.2f} USD (geschätzt)".replace(".", ",", 1) if u["n"] else "Noch nichts geprüft")
+
+    def local():
+        o = s.get("ai_own", False); own.setText(f"Eingerichtet mit {s.get('ai_local', '') or 'keinem Modell'}. Startet bei Bedarf." if o else "Noch nicht eingerichtet."); mk.setText("Anderes Modell laden …" if o else "KI auf diesem PC einrichten …"); mk.setObjectName("" if o else "primary"); mk.style().unpolish(mk); mk.style().polish(mk); dl.setVisible(o or ollama.home(s).exists()); url.setText(s.get("ai_url", "")); m = s.get("ai_local", "")
+        if m and lm.findData(m) < 0:
+            lm.addItem(m, m)
+        m and pick(lm, m)
+
+    def setup():
+        from .ui_local import SetupDialog
+        SetupDialog(dlg, s, lambda: (pick(kind, "local"), local(), e.ai_reset(), say("Die KI auf diesem PC ist bereit." + ("" if on.isChecked() else " Schalte oben noch den KI-Assistenten ein und hake deine Konten an."), True)))
+
+    def drop():
+        if ask(dlg, "KI entfernen", "Das Programm und die geladenen Modelle werden von diesem PC gelöscht. Deine Mails, Aufgaben und Einstellungen bleiben.", "Entfernen", danger=True):
+            dl.setEnabled(False); say("Wird entfernt …"); guarded(dlg, lambda _: ollama.remove(s), lambda _: (dl.setEnabled(True), lm.clear(), local(), e.ai_reset(), say("Die KI ist entfernt.")), lambda x: (dl.setEnabled(True), say(f"Fehlgeschlagen: {x}", False)))
+
+    def other():
+        t = url.text().strip(); s.set("ai_url", t)
+        if t and s.get("ai_own", False):
+            s.set("ai_own", False); local()
 
     def show():
         c = kind.currentData() == "claude"; cw.setVisible(c); lw.setVisible(not c); info.setText(CLAUDE if c else LOCAL)
@@ -104,7 +123,7 @@ def page(dlg, l):
             ok = net.secret_set("ai-key", t); key.clear(); state(); ok or tell(dlg, "API-Schlüssel", "Der Schlüssel konnte nicht dauerhaft gespeichert werden und gilt nur, bis du Zugpost beendest.")
 
     def check():
-        save_key(); s.set("ai_url", url.text().strip()); say("Wird getestet …"); test.setEnabled(False)
+        save_key(); other(); say("Wird getestet …"); test.setEnabled(False)
 
         def good(r):
             e.ai_reset(); state(); test.setEnabled(True); say(f"Funktioniert. Die Testmail ergab: „{r['title']}“, Wichtigkeit {ki.NAME[r['prio']].lower()}." if r["task"] else "Die Verbindung steht, aber das Modell hat die Bitte in der Testmail nicht erkannt. Nimm besser ein größeres Modell.", r["task"])
@@ -114,7 +133,7 @@ def page(dlg, l):
         guarded(dlg, lambda _: ki.probe(s), good, bad)
 
     def search():
-        s.set("ai_url", url.text().strip()); say("Suche …")
+        other(); say("Suche …")
 
         def good(ms):
             cur = s.get("ai_local", ""); lm.clear(); [lm.addItem(m, m) for m in ms]; pick(lm, cur); say(f"{len(ms)} Modell(e) gefunden." if ms else "Ollama läuft, hat aber noch kein Modell. Installiere eines, zum Beispiel über ollama.com/library.", bool(ms))
@@ -141,7 +160,7 @@ def page(dlg, l):
         t, ok = QInputDialog.getText(dlg, "Keine KI", "E-Mail-Adresse:"); t = t.strip().lower()
         if ok and mu.valid_address(t) and t not in s.get("ai_optout", []):
             out.addItem(t); keep()
-    oa.clicked.connect(add); od.clicked.connect(lambda: out.currentRow() >= 0 and (out.takeItem(out.currentRow()), keep())); show(); state(); e.ai_state and say(e.ai_state, False)
+    oa.clicked.connect(add); od.clicked.connect(lambda: out.currentRow() >= 0 and (out.takeItem(out.currentRow()), keep())); mk.clicked.connect(setup); dl.clicked.connect(drop); local(); show(); state(); e.ai_state and say(e.ai_state, False)
 
 
 def guarded(w, fn, ok, bad):

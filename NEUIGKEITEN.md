@@ -1,3 +1,12 @@
+## 0.18.0 (27.12.2026)
+
+### Neu
+
+- KI auf diesem PC einrichten: Zugpost prüft Grafikkarte und Speicher, schlägt ein passendes Modell vor, lädt alles und misst das Tempo (Einstellungen > KI-Assistent). Deine Mails bleiben dabei auf deinem Rechner. Für Windows, CachyOS und macOS.
+- Sortieren mit lokaler KI ist schneller: Eindeutige Newsletter erkennt Zugpost ohne KI, die Anfragen sind kürzer, und Modelle wie gemma4 oder qwen3.5 denken nicht mehr lange nach.
+- Newsletter sortiert Zugpost jetzt auch ganz ohne KI.
+- Der Sortier-Assistent nennt den Grund, wenn es keine Vorschläge gibt.
+
 ## 0.17.1 (27.12.2026)
 
 ### Behoben
