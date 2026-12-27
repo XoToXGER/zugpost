@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, plat, rules, ui_extra as X, ui_ribbon as R
+from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, plat, rules, sorter, ui_extra as X, ui_ribbon as R, update
 from .store import Store, data_dir, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -16,7 +16,7 @@ from .ui_settings import AccountDialog, RuleDialog, Settings
 
 class Engine(QObject):
     """Abgleich, Postausgang, Erinnerungen und Internetkalender."""
-    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int); hinted = Signal(list)
+    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int); hinted = Signal(list); updated = Signal(object); open_mails = staticmethod(lambda: ())
 
     def __init__(self, store):
         super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False); self.ai_run, self.ai_after, self.ai_state = False, 0, ""
@@ -75,7 +75,7 @@ class Engine(QObject):
                 new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run(quick is not None)
                 keep = rules.apply(self.s, new); extras.autoreply(self.s, keep)
                 try:
-                    ki.queue(self.s, keep)
+                    ki.queue(self.s, keep); sorter.incoming(self.s, keep)
                 except Exception:  # die KI darf den Abgleich nie stören
                     traceback.print_exc()
                 return keep
@@ -86,7 +86,7 @@ class Engine(QObject):
             def done(new, i=i, a=a):
                 self.finish(i); self.state[a["name"]] = f"Zuletzt abgeglichen um {datetime.now():%H:%M}" + (f", {len(new)} neu" if new else ""); self.changed.emit(); self.progress.emit(f"Aktualisiert um {datetime.now():%H:%M}"); self.idle()
                 if new:
-                    self.arrived.emit(new); self.ai()
+                    self.arrived.emit(new); self.ai(); self.sort_ready()
                 self.push_soon()
 
             def fail(e, i=i, a=a):
@@ -189,7 +189,7 @@ class Engine(QObject):
         moved = extras.auto_archive(self.s)
         if moved:
             self.changed.emit(); self.progress.emit(f"{len(moved)} alte Nachricht(en) archiviert"); self.push_soon()
-        self.auto_backup(); self.ai()
+        self.auto_backup(); self.ai(); self.sort_ready(); self.look_for_update()
         if time.time() > self.next_feeds:
             self.next_feeds = time.time() + 3600; self.feeds()
         if time.time() > self.next_ics:
@@ -201,18 +201,33 @@ class Engine(QObject):
         self.ai_after, self.ai_state = 0, ""; self.ai()
 
     def ai(self):
-        if self.ai_run or self.offline or self.stop.is_set() or time.time() < self.ai_after or not self.s.get("ai_on", False) or not self.s.one("SELECT 1 FROM hints WHERE status='wait'"):
+        if self.ai_run or self.offline or self.stop.is_set() or time.time() < self.ai_after or not self.s.get("ai_on", False) or not self.s.one("SELECT 1 FROM hints WHERE status='wait' UNION SELECT 1 FROM sorts WHERE status='wait' AND ?", int(self.s.get("sort_on", False))):
             return
         self.ai_run = True
 
         def done(new):
-            self.ai_run = False; self.ai_state = ""; self.hinted.emit(new)
+            self.ai_run = False; self.ai_state = ""; self.hinted.emit(new); self.sort_ready()
 
         def fail(e):
             self.ai_run = False; first = not self.ai_state; self.ai_state = str(e); self.ai_after = time.time() + (3600 if isinstance(e, ki.Pause) else 300); self.hinted.emit([])
             if first:
                 self.failed.emit("KI-Assistent", str(e)) if isinstance(e, ki.Pause) else self.progress.emit(f"KI-Assistent: {e}")
-        self.bg(lambda note: ki.work(self.s, lambda: self.stop.is_set() or self.offline), done, fail)
+        halt = lambda: self.stop.is_set() or self.offline
+
+        def work(_):
+            new = ki.work(self.s, halt); sorter.judge(self.s, halt); return new
+        self.bg(work, done, fail)
+
+    def sort_ready(self):
+        """Mails für freigeschaltete Ordner verschieben; geöffnete Mails bleiben liegen"""
+        n = sorter.run_ready(self.s, self.open_mails())
+        if n:
+            self.changed.emit(); self.progress.emit(f"{n} Mail{'s' * (n != 1)} einsortiert"); self.push_soon()
+
+    def look_for_update(self):
+        if not self.s.get("update_auto", False) or self.offline or not update.packaged() or time.time() - self.s.get("update_last", 0) < 86400:
+            return
+        self.s.set("update_last", int(time.time())); self.bg(lambda _: update.check(), lambda u: u and u["version"] != self.s.get("update_seen") and self.updated.emit(u), lambda e: None)
 
     def auto_backup(self, force=False):
         """Sicherung nach Zeitplan; die ältesten Stände fallen weg."""
@@ -285,7 +300,7 @@ class Main(QMainWindow):
         self.addAction(action(self, "Neue Nachricht", None, self.new_thing, "Ctrl+N")); self.addAction(action(self, "Beenden", None, self.quit, "Ctrl+Shift+Q"))
         for k, f in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1), ("Ctrl+0", 0)):
             self.addAction(action(self, "Zoom", None, lambda f=f: self.mail.reader.view.set_zoom(self.mail.reader.view.zoom * f if f else 1), k))
-        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.hinted.connect(self.hinted); e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
+        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.hinted.connect(self.hinted); e.updated.connect(self.update_found); e.open_mails = lambda: {self.mail.reader.mid}; e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(app_icon(), self); tm = QMenu(self); tm.addAction("Öffnen", self.show_up); tm.addAction("Neue E-Mail", lambda: self.compose()); tm.addAction("Abrufen", self.sync_now); tm.addSeparator(); tm.addAction("Beenden", self.quit); self.tray.setContextMenu(tm); self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and self.show_up()); self.tray.messageClicked.connect(self.show_up); self.tray.show()
@@ -520,6 +535,13 @@ class Main(QMainWindow):
 
     def task_from_mail(self, mid):
         r, t = self.text_of(mid); self.tasks.edit(None, r["subject"], f"Von {r['sender_name'] or r['sender']}\n\n{t[:2000]}", mid)
+
+    def update_found(self, u):
+        self.store.set("update_seen", u["version"]); self.say(f"Zugpost {u['version']} ist verfügbar: Hilfe > Auf Updates prüfen"); self.notify("Update verfügbar", f"Zugpost {u['version']} ist da. Zum Installieren: Hilfe > Auf Updates prüfen")
+
+    def check_updates(self):
+        from .ui_update import UpdateDialog
+        UpdateDialog(self)
 
     # KI-Vorschläge
     def hints_changed(self):
@@ -815,7 +837,7 @@ def main():
     apply_theme(s.get("theme", "system")); w = Main(s); ev.window = w; w.show()
     if not a.demo:
         w.lock = lock; listen(w, s.dir)
-        w.engine.start()
+        w.engine.start(); update.tidy(s)
 
         def welcome():
             from .ui_backup import first_question

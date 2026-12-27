@@ -57,6 +57,12 @@ begin
   Result := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F0C52-5D0B-4B7A-9C55-2E1D7B0F4A11}_is1');
 end;
 
+{ Von der Update-Funktion gestartet: Zugpost danach wieder öffnen }
+function Neustart: Boolean;
+begin
+  Result := ExpandConstant('{param:NEUSTART|0}') = '1';
+end;
+
 procedure InitializeWizard;
 begin
   if Installed then begin
@@ -82,3 +88,4 @@ end;
 
 [Run]
 Filename: "{app}\Zugpost.exe"; Description: "Zugpost starten"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Zugpost.exe"; Flags: nowait; Check: Neustart

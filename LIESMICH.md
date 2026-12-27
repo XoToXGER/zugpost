@@ -1,15 +1,17 @@
-# Zugpost 0.10
+# Zugpost 0.13
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
 ## Installieren
 
-Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter „Releases“, sonst unter „Actions“ beim jeweiligen Bau ganz unten bei „Artifacts“ (5 Tage lang, als ZIP zum Entpacken).
+Die neueste Version liegt hier: https://github.com/XoToXGER/zugpost-updates/releases/latest
+
+Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.12.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.13.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.12.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.13.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.12.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.13.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -159,6 +161,19 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.13: Sortier-Assistent und Updates (PC)
+
+**Einmal aufräumen:** Start > Verschieben > Sortieren > Postfach sortieren. Wähle das Konto und klicke auf „Vorschläge machen“. Du kannst Ordner umbenennen, zusammenlegen, Absender umhängen oder abwählen. Erst „Einsortieren“ legt neue Ordner im Postfach an und verschiebt die Mails.
+
+- Vorhandene Ordner haben Vorrang. Ein neuer wird erst ab 5 passenden Mails vorgeschlagen.
+- Ungelesene, gekennzeichnete, angeheftete und zurückgestellte Mails sowie Mails mit offener Aufgabe bleiben im Posteingang.
+- Die KI sieht nur Absender, Adresse, Anzahl und bis zu vier Betreffzeilen, nie den Text. Verschlüsselte und als vertraulich gekennzeichnete Mails lässt sie aus. Sie arbeitet nur in Konten, die unter KI-Assistent angehakt sind. Ohne KI schlägt Zugpost Ordner vor, in denen schon Mails desselben Absenders liegen.
+- Rückgängig: Sortieren > Letzte Sortierung rückgängig machen. Angelegte Ordner bleiben dabei bestehen. Gelöscht wird nie etwas.
+
+**Neue Mails:** Einstellungen > Sortieren. Für jeden Ordner gilt „Nachfragen“, „Automatisch“ oder „Nichts tun“. Beim Nachfragen steht der Vorschlag über der geöffneten Mail. Automatisch verschoben wird erst, wenn du die Mail gelesen hast; das lässt sich umstellen. Verschiebst du Mails von Hand, merkt sich Zugpost den Absender. Ab dem zweiten Mal darf er automatisch einsortiert werden, wenn der Ordner dafür freigegeben ist.
+
+**Updates:** Hilfe > Auf Updates prüfen. Zugpost lädt die Datei, vergleicht die Prüfsumme und installiert sie. Unter Linux fragt das System nach deinem Passwort, auf dem Mac ziehst du Zugpost selbst in „Programme“. Auf Wunsch sieht Zugpost einmal am Tag nach und sagt nur Bescheid (Einstellungen > Allgemein). Dabei erfährt GitHub deine Internetadresse, sonst nichts.
 
 ## Neu in 0.12: KI-Assistent (PC)
 

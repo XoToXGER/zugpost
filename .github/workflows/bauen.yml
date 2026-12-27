@@ -1,5 +1,5 @@
 name: Bauen
-# Läuft nur auf Knopfdruck oder für eine Versionsmarke, um das kostenlose Zeitkontingent zu schonen.
+# Läuft nur auf Knopfdruck, um das kostenlose Zeitkontingent zu schonen.
 on:
   workflow_dispatch:
     inputs:
@@ -8,15 +8,17 @@ on:
         type: choice
         options: [alle, windows, macos, cachyos]
         default: alle
-  push:
-    tags: ["v*"]
+      veroeffentlichen:
+        description: Als Update bereitstellen (öffentlich)?
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
   PYTHONUTF8: "1"
 jobs:
   windows:
-    if: github.event_name == 'push' || inputs.systeme == 'alle' || inputs.systeme == 'windows'
+    if: inputs.systeme == 'alle' || inputs.systeme == 'windows'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -29,7 +31,7 @@ jobs:
         env: {QT_QPA_PLATFORM: offscreen}
         run: |
           tzutil /s "W. Europe Standard Time"
-          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki
+          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update
           if ($LASTEXITCODE) { exit 1 }
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Installationsprogramm bauen
@@ -65,13 +67,16 @@ jobs:
           if (-not (Test-Path "$daten\zugpost.db") -or -not (Test-Path "$daten\merkzettel.txt")) { throw "Daten fehlen" }
           $n = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -like "Zugpost*").Count; "Einträge in der Programmliste: $n"
           if ($n -gt 1) { throw "doppelt installiert" }
+          $p = Start-Process $setup -ArgumentList "/SILENT","/SUPPRESSMSGBOXES","/NORESTART","/NEUSTART=1" -PassThru; $p.WaitForExit(180000) | Out-Null; Start-Sleep 12
+          if (-not (Get-Process Zugpost -ErrorAction SilentlyContinue)) { throw "nach dem Update nicht neu gestartet" }
+          "Neustart nach Update: ja"; Start-Process $exe -ArgumentList "--quit" -Wait
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: probe-windows, path: probe, retention-days: 3}
       - uses: actions/upload-artifact@v4
         with: {name: paket-windows, path: dist/Zugpost-*-Windows.exe, retention-days: 5, compression-level: 0}
   macos:
-    if: github.event_name == 'push' || inputs.systeme == 'alle' || inputs.systeme == 'macos'
+    if: inputs.systeme == 'alle' || inputs.systeme == 'macos'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -81,7 +86,7 @@ jobs:
       - run: pip install -r packaging/requirements.txt
       - name: Tests
         env: {QT_QPA_PLATFORM: offscreen}
-        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki
+        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Abbild bauen
         run: |
@@ -103,7 +108,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: paket-macos, path: dist/*.dmg, retention-days: 5, compression-level: 0}
   cachyos:
-    if: github.event_name == 'push' || inputs.systeme == 'alle' || inputs.systeme == 'cachyos'
+    if: inputs.systeme == 'alle' || inputs.systeme == 'cachyos'
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 40
@@ -117,7 +122,7 @@ jobs:
           sudo -u bau makepkg -si --noconfirm
       - name: Tests und Selbsttest
         run: |
-          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki
+          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update
           mkdir probe && QTWEBENGINE_DISABLE_SANDBOX=1 timeout 90 xvfb-run -a zugpost --demo --probe "$PWD/probe/cachyos.json"; cat probe/cachyos.json; python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()
@@ -125,15 +130,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: paket-cachyos, path: "*.pkg.tar.zst", retention-days: 5, compression-level: 0}
   veroeffentlichen:
-    if: github.event_name == 'push'
+    # Nur die fertigen Programme gehen in die öffentliche Ablage, nie der Quelltext.
+    if: inputs.veroeffentlichen && inputs.systeme == 'alle'
     needs: [windows, macos, cachyos]
     runs-on: ubuntu-latest
-    permissions: {contents: write}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: {pattern: paket-*, path: pakete, merge-multiple: true}
-      - env: {GH_TOKEN: "${{ github.token }}"}
+      - env: {GH_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
         run: |
-          git archive --prefix="zugpost-${GITHUB_REF_NAME#v}/" -o "pakete/zugpost-${GITHUB_REF_NAME#v}-Quelltext.tar.gz" HEAD
-          gh release create "$GITHUB_REF_NAME" pakete/* --title "Zugpost ${GITHUB_REF_NAME#v}" --notes "Installationsdateien für Windows, macOS und CachyOS. Die Anleitung steht in LIESMICH.md."
+          [ -n "$GH_TOKEN" ] || { echo "Das Geheimnis UPDATE_TOKEN fehlt"; exit 1; }
+          v=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('zugpost/__init__.py').read())[1])"); ls -l pakete
+          [ "$(ls pakete | wc -l)" = 3 ]
+          gh release create "v$v" pakete/* -R XoToXGER/zugpost-updates --title "Zugpost $v" --notes-file NEUIGKEITEN.md
+          gh api repos/XoToXGER/zugpost-updates/releases/latest --jq '.tag_name, (.assets[] | .name + " " + (.digest // "ohne Prüfsumme"))'

@@ -151,18 +151,18 @@ def book(store, usd):
     a = store.get("ai_usage", {}); u = usage(store); a[month()] = {"n": u["n"] + 1, "usd": round(u["usd"] + usd, 6)}; store.set("ai_usage", dict(sorted(a.items())[-12:]))
 
 
-def claude(store, text):
+def claude(store, text, system=None, schema=None):
     key = net.secret_get("ai-key")
     if not key:
         raise Pause("Es fehlt der API-Schlüssel für Claude.")
     lim = store.get("ai_limit", 2)
     if lim and usage(store)["usd"] >= lim:
         raise Pause(f"Die Monatsgrenze von {lim:g} USD ist erreicht. Im nächsten Monat geht es von selbst weiter.")
-    model = store.get("ai_model", MODELS[0][0]); out = {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}}; hd = {"Authorization": f"Bearer {key}", "anthropic-version": "2026-10-21"}; ws = store.get("ai_workspace", "")
+    model = store.get("ai_model", MODELS[0][0]); out = {"effort": "low", "format": {"type": "json_schema", "schema": schema or SCHEMA}}; hd = {"Authorization": f"Bearer {key}", "anthropic-version": "2026-10-21"}; ws = store.get("ai_workspace", "")
     if ws:
         hd["anthropic-workspace-id"] = ws
     try:
-        r = call(API, {"model": model, "max_tokens": 3000, "system": SYSTEM, "output_config": out, "messages": [{"role": "user", "content": text}]}, hd)
+        r = call(API, {"model": model, "max_tokens": 6000 if schema else 3000, "system": system or SYSTEM, "output_config": out, "messages": [{"role": "user", "content": text}]}, hd)
     except urllib.error.HTTPError as e:
         t = getattr(e, "text", "")
         if e.code in (401, 403):
@@ -186,12 +186,12 @@ def models(store, url=None):
         raise Later(f"Dort antwortet kein Ollama ({e.code}).") from e
 
 
-def local(store, text):
+def local(store, text, system=None, schema=None):
     model = store.get("ai_local", "")
     if not model:
         raise Pause("Wähle in den Einstellungen ein Modell für die lokale KI.")
     try:
-        r = call(local_url(store.get("ai_url", "")) + "/api/chat", {"model": model, "stream": False, "format": SCHEMA, "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 1500}, "messages": [{"role": "system", "content": SYSTEM + "\nAntworte nur mit JSON nach diesem Schema: " + json.dumps(SCHEMA, ensure_ascii=False)}, {"role": "user", "content": text}]}, timeout=300)
+        r = call(local_url(store.get("ai_url", "")) + "/api/chat", {"model": model, "stream": False, "format": schema or SCHEMA, "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2500 if schema else 1500}, "messages": [{"role": "system", "content": (system or SYSTEM) + "\nAntworte nur mit JSON nach diesem Schema: " + json.dumps(schema or SCHEMA, ensure_ascii=False)}, {"role": "user", "content": text}]}, timeout=300)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise Pause(f"Das Modell „{model}“ ist in Ollama nicht installiert.") from e

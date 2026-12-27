@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel,
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, ui_extra as X, ui_insert as I, ui_ki as K
+from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, sorter, ui_extra as X, ui_insert as I, ui_ki as K, ui_sort as O
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -452,7 +452,7 @@ class Reader(QWidget):
             self.pre.hide(); self.pre.drop(); self.view.show()
 
     def reset_bars(self):
-        self.aiw = None
+        self.aiw = self.sow = None
         while self.bars.count():
             w = self.bars.takeAt(0).widget(); w.hide(); w.deleteLater()
 
@@ -460,6 +460,11 @@ class Reader(QWidget):
         """Vorschlag des KI-Assistenten zur geöffneten Mail, immer ganz oben"""
         if getattr(self, "aiw", None):
             self.bars.removeWidget(self.aiw); self.aiw.hide(); self.aiw.deleteLater(); self.aiw = None
+        if getattr(self, "sow", None):
+            self.bars.removeWidget(self.sow); self.sow.hide(); self.sow.deleteLater(); self.sow = None
+        r = self.mid and sorter.of(self.s, self.mid)
+        if r:
+            self.sow = O.reader_bar(self.p.main, r); self.bars.insertWidget(0, self.sow)
         h = self.mid and self.s.one("SELECT * FROM hints WHERE msg_id=?", self.mid)
         if h and (h["status"] == "open" or h["status"] == "done" and self.s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"])):
             self.aiw = K.reader_bar(self.p.main, h); self.bars.insertWidget(0, self.aiw)
@@ -970,6 +975,7 @@ class MailPage(QWidget):
         old = [(i, self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) for i in ids]; go = self.next_after() if set(ids) >= set(self.ids()) else None
         for i in ids:
             self.s.move(i, fid)
+        [sorter.learn(self.s, i, f, fid) for i, f in old]
         self.undo_stack.append([(i, f) for i, f in old if self.s.one("SELECT 1 FROM messages WHERE id=? AND deleted=0", i)]); self.changed()
         if self.s.get("after_move", "next") == "next":
             self.go(go)
@@ -978,8 +984,9 @@ class MailPage(QWidget):
     def undo(self):
         if self.undo_stack:
             for i, f in self.undo_stack.pop():
-                if self.s.one("SELECT 1 FROM messages WHERE id=? AND deleted=0", i):
-                    self.s.move(i, f)
+                r = self.s.one("SELECT folder_id FROM messages WHERE id=? AND deleted=0", i)
+                if r:
+                    self.s.move(i, f); sorter.learn(self.s, i, r[0], f)
             self.changed(); self.main.say("Rückgängig gemacht")
 
     def by_account(self, ids, role):

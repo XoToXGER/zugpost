@@ -1,0 +1,90 @@
+"""Update-Funktion gegen einen nachgestellten GitHub-Server"""
+import hashlib, http.server, json, os, sys, tempfile, threading, time, traceback, unittest
+from unittest import mock
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1")
+from zugpost import plat, update as U
+from zugpost.store import Store
+
+DATA = os.urandom(700_000)
+
+
+class Fall(unittest.TestCase):
+    def setUp(self):
+        me = self; self.rel, self.code, self.body = {}, 200, DATA
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                b = json.dumps(me.rel).encode() if self.path == "/latest" else me.body; self.send_response(me.code); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        self.f = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); self.f.daemon_threads = True; threading.Thread(target=self.f.serve_forever, daemon=True).start(); u = f"http://127.0.0.1:{self.f.server_port}"; self.u = u
+        for p in (mock.patch.object(U, "API", u + "/latest"), mock.patch.object(U, "FILES", u + "/d/"), mock.patch.object(U, "suffix", lambda: "-Windows.exe"), mock.patch.object(U, "packaged", lambda: True)):
+            p.start(); self.addCleanup(p.stop)
+        self.s = Store(tempfile.mkdtemp()); self.release("v99.1.0")
+
+    def tearDown(self):
+        self.f.shutdown(); self.f.server_close(); self.s.close()
+
+    def release(self, tag, **k):
+        self.rel = {"tag_name": tag, "body": "**Neu:** alles", "assets": [{"name": "x.dmg"}, {"name": f"Zugpost-{tag[1:]}-Windows.exe", "size": len(DATA), "digest": "sha256:" + hashlib.sha256(DATA).hexdigest(), "browser_download_url": self.u + "/d/x", **k}]}
+
+    def test_suchen(self):
+        r = U.check(); self.assertEqual((r["version"], r["name"]), ("99.1.0", "Zugpost-99.1.0-Windows.exe")); self.assertGreater(U.number("v0.13.0"), U.number("0.9.9")); self.assertEqual(U.number("quatsch"), ())
+        for t in ("v" + U.VERSION, "v0.1.0", "neu", None):
+            self.rel["tag_name"] = t; self.assertIsNone(U.check(), t)
+        for k in (dict(digest=None), dict(digest="md5:1"), dict(browser_download_url="https://boese.example/x"), dict(size=0), dict(name="../../x-Windows.exe")):
+            self.release("v99.1.0", **k); self.assertIsNone(U.check()["name"], k)
+        for c, w in ((404, "noch keine"), (403, "Stunde"), (500, "500")):
+            self.code = c
+            with self.assertRaisesRegex(U.Problem, w):
+                U.check()
+        with mock.patch.object(U, "API", "http://127.0.0.1:9/"), self.assertRaisesRegex(U.Problem, "nicht erreichbar"):
+            U.check()
+
+    def test_laden(self):
+        r = U.check(); seen = []; p = U.download(self.s, r, seen.append); self.assertEqual(p.read_bytes(), DATA); self.assertEqual(seen[-1], 100); self.code = 500; self.assertEqual(U.download(self.s, r), p, "schon geladen"); U.tidy(self.s); self.assertFalse(p.exists()); self.assertRaises(U.Problem, U.download, self.s, r); self.code = 200
+        for b in (DATA[:-1] + b"!", DATA[:1000], DATA + b"x"):
+            self.body = b
+            with self.assertRaisesRegex(U.Problem, "nichts installiert"):
+                U.download(self.s, r)
+            self.assertEqual(os.listdir(U.folder(self.s)), [])
+        self.body = DATA; self.assertIsNone(U.download(self.s, r, stop=lambda: True)); self.assertEqual(os.listdir(U.folder(self.s)), [])
+
+    def test_installieren(self):
+        with mock.patch.object(plat, "WIN", True), mock.patch.object(U.subprocess, "Popen") as p:
+            self.assertEqual(U.install("x.exe"), "quit"); self.assertIn("/NEUSTART=1", p.call_args[0][0])
+        with mock.patch.object(plat, "WIN", False), mock.patch.object(plat, "MAC", False), mock.patch.object(U.shutil, "which", lambda x: "/usr/bin/" + x), mock.patch.object(U.subprocess, "run") as r:
+            for c, w in ((126, "nicht freigegeben"), (1, "Konflikt")):
+                r.return_value = mock.Mock(returncode=c, stderr="Konflikt", stdout="")
+                with self.assertRaisesRegex(U.Problem, w):
+                    U.install("x")
+            r.return_value.returncode = 0; self.assertEqual(U.install("/a/x"), "restart"); self.assertEqual(r.call_args[0][0], ["pkexec", "/usr/bin/pacman", "-U", "--noconfirm", "/a/x"])
+        with mock.patch.object(plat, "WIN", False), mock.patch.object(plat, "MAC", False), mock.patch.object(U.shutil, "which", lambda x: None), self.assertRaisesRegex(U.Problem, "sudo pacman -U"):
+            U.install("/a/x")
+
+    def test_fenster(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from zugpost import app as A
+        from zugpost.ui_update import UpdateDialog
+        q = QApplication.instance() or QApplication([]); err, hook = [], sys.excepthook; sys.excepthook = lambda *a: (err.append(a), traceback.print_exception(*a)); A.apply_theme("light"); w = A.Main(self.s); w.show(); w.engine.sync = lambda *a: None
+
+        def until(f):
+            e = time.time() + 10
+            while not f():
+                self.assertLess(time.time(), e, "Zeit abgelaufen"); QTest.qWait(20)
+        got = []
+        try:
+            with mock.patch.object(U, "install", lambda p: got.append(p.read_bytes()) or "restart"), mock.patch.object(U, "restart", lambda: got.append("neu")):
+                w.check_updates(); d = w.findChild(UpdateDialog); until(lambda: "99.1.0 ist verfügbar" in d.head.text()); self.assertIn("alles", d.notes.toPlainText()); d.go.click(); until(lambda: "ist installiert" in d.head.text()); self.assertEqual(got, [DATA]); d.go.click(); self.assertEqual(got[1:], ["neu"]); QTest.qWait(50)
+                self.release("v" + U.VERSION); d = UpdateDialog(w); until(lambda: "aktuell" in d.head.text()); self.assertTrue(d.go.isHidden()); d.close(); self.code = 404; d = UpdateDialog(w); until(lambda: "nicht geklappt" in d.head.text()); self.assertTrue(d.go.isHidden()); d.close(); self.code = 200
+                self.release("v99.2.0"); self.body = b"x"; d = UpdateDialog(w); until(lambda: d.go.isVisible()); d.go.click(); until(lambda: "nicht geklappt" in d.head.text()); self.body = DATA; d.go.click(); until(lambda: "ist installiert" in d.head.text()); d.close()
+                self.release("v99.3.0"); self.s.set("update_auto", True); self.s.set("update_last", 0); w.engine.offline = False; w.engine.look_for_update(); until(lambda: self.s.get("update_seen") == "99.3.0")
+            self.assertEqual(err, [])
+        finally:
+            sys.excepthook = hook; w.quit()
+
+
+if __name__ == "__main__":
+    unittest.main()

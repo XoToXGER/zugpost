@@ -93,7 +93,7 @@ def page(dlg, l):
     f.addRow(cw); f.addRow(lw); test = QPushButton("Speichern und testen"); test.setMaximumWidth(220); f.addRow("", test); f.addRow("", st)
 
     def state():
-        k = bool(net.secret_get("ai-key")); key.setPlaceholderText("Gespeichert, hier nur zum Ändern eintragen" if k else "sk-ant-…"); rm.setEnabled(k); u = ki.usage(s); us.setText(f"{u['n']} Mails geprüft, etwa {u['usd']:.2f} USD (geschätzt)".replace(".", ",", 1) if u["n"] else "Noch nichts geprüft")
+        k = bool(net.secret_get("ai-key")); key.setPlaceholderText("Gespeichert, hier nur zum Ändern eintragen" if k else "sk-ant-…"); rm.setEnabled(k); u = ki.usage(s); us.setText(f"{u['n']} Anfragen, etwa {u['usd']:.2f} USD (geschätzt)".replace(".", ",", 1) if u["n"] else "Noch nichts geprüft")
 
     def show():
         c = kind.currentData() == "claude"; cw.setVisible(c); lw.setVisible(not c); info.setText(CLAUDE if c else LOCAL)

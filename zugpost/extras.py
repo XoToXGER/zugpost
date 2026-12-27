@@ -11,6 +11,7 @@ COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT D
 def migrate(store):
     store.db.execute("CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY, name TEXT, url TEXT, folder_id INT, seen TEXT DEFAULT '[]', error TEXT DEFAULT '')")
     store.db.execute("CREATE TABLE IF NOT EXISTS hints(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, msgid TEXT DEFAULT '', status TEXT DEFAULT 'wait', rel TEXT DEFAULT '', prio INT DEFAULT 0, title TEXT DEFAULT '', due TEXT DEFAULT '', why TEXT DEFAULT '', task_id INT, tries INT DEFAULT 0, error TEXT DEFAULT '', made INT DEFAULT 0)"); store.db.execute("CREATE INDEX IF NOT EXISTS h_msgid ON hints(msgid)")  # KI-Vorschläge
+    from . import sorter; sorter.migrate(store)
     for t, c, d in COLUMNS:
         if c not in [r[1] for r in store.all(f"PRAGMA table_info({t})")]:
             store.run(f"ALTER TABLE {t} ADD COLUMN {c} {d}")
