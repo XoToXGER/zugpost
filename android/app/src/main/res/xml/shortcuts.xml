@@ -1,4 +1,5 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="schreiben" android:enabled="true" android:icon="@drawable/ic_note" android:shortcutShortLabel="@string/schreiben"><intent android:action="de.zugpost.SCHREIBEN" android:targetPackage="de.zugpost.app" android:targetClass="de.zugpost.app.MainActivity"/></shortcut>
+    <shortcut android:shortcutId="scannen" android:enabled="true" android:icon="@drawable/ic_note" android:shortcutShortLabel="@string/scannen"><intent android:action="de.zugpost.SCANNEN" android:targetPackage="de.zugpost.app" android:targetClass="de.zugpost.app.MainActivity"/></shortcut>
     <shortcut android:shortcutId="kalender" android:enabled="true" android:icon="@drawable/ic_note" android:shortcutShortLabel="@string/kalender"><intent android:action="de.zugpost.KALENDER" android:targetPackage="de.zugpost.app" android:targetClass="de.zugpost.app.MainActivity"/></shortcut>
 </shortcuts>

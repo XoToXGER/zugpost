@@ -75,7 +75,7 @@ class Engine(QObject):
                 new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run(quick is not None)
                 keep = rules.apply(self.s, new); extras.autoreply(self.s, keep)
                 try:
-                    ki.queue(self.s, keep); sorter.incoming(self.s, keep)
+                    ki.queue(self.s, keep + ki.scans(self.s, a["id"])); sorter.incoming(self.s, keep)
                 except Exception:  # die KI darf den Abgleich nie stören
                     traceback.print_exc()
                 return keep

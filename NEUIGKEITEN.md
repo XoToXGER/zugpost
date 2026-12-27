@@ -1,3 +1,10 @@
+## 0.19.0 (27.12.2026)
+
+### Neu
+
+- Android: Post scannen. Brief fotografieren, Zugpost liest den Text auf dem Gerät und legt ihn als PDF im Ordner „Post“ ab. Der PC macht daraus Vorschläge für Aufgaben und Termine.
+- „Post scannen“ gibt es auch als Kurzbefehl: lange auf das App-Symbol drücken.
+
 ## 0.18.1 (27.12.2026)
 
 ### Neu

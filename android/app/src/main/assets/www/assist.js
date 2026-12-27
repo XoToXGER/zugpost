@@ -76,3 +76,13 @@ const Sorter = {
     const apply = safe(async () => { ok.disabled = run.disabled = true; busy = true; try { const r = await rpc("sort_apply", { account: a.id, groups: gs.filter(g => g.on).map(g => ({ name: g.name, mode: g.mode, senders: g.senders.filter(s => s.on) })).filter(g => g.senders.length) }); gs = []; box.replaceChildren(); st.textContent = `${r.n} Mail${r.n === 1 ? "" : "s"} einsortiert.` + (r.made.length ? ` Neu angelegt: ${r.made.join(", ")}.` : ""); bar.replaceChildren(btn("Rückgängig", async () => { const n = await go("sort_undo"); st.textContent = `${n} Mail${n === 1 ? "" : "s"} zurückgelegt.`; bar.replaceChildren(run); }), btn("Fertig", () => p.back(), "pri")); refresh(); } finally { busy = false; ok.disabled = run.disabled = false; } }); pending && look();
   }
 };
+
+// Post scannen: Android nimmt auf und liest den Text, hier entsteht daraus eine Nachricht im Ordner „Post“
+const Scan = {
+  open: safe(async () => {
+    if (!S.accounts.some(a => !a.owner)) return toast("Richte zuerst ein E-Mail-Konto ein."); const r = await sys("scan", { pages: 20 }); if (!r) return; const o = await rpc("scan_info", { text: r.text });
+    const t = inp({ value: o.title, placeholder: "z. B. Stadtwerke, Rechnung" }), acc = sel(o.accounts.map(a => [a.id, a.name]), o.account || o.accounts[0].id), x = h("textarea", { rows: 10, value: r.text }); let done = false;
+    const p = page("Post ablegen", h("div", {}, h("p", { cls: "hint" }, `${r.pages === 1 ? "1 Seite" : r.pages + " Seiten"}, ${size(r.size)}. Der Brief kommt als PDF mit Text in den Ordner „Post“ deines Postfachs. Dort findet ihn auch Zugpost am PC und schlägt Aufgaben oder Termine vor, wenn die KI eingeschaltet ist.`), field("Titel", t), o.accounts.length > 1 && field("Konto", acc), field("Erkannter Text", x, r.text ? "Du kannst Fehler verbessern. Das PDF bleibt, wie es ist." : "Auf dem Scan wurde kein Text erkannt. Die KI kann damit nichts anfangen, ablegen geht trotzdem."), h("div", { cls: "row" }, btn("PDF ansehen", () => sys("open", { path: r.path, type: "application/pdf" }), "", "attach"), btn("Noch einmal scannen", () => { done = true; p.close(); Scan.open(); }, "", "sync"))),
+      { actions: [h("button", { cls: "btn pri", onclick: safe(async () => { toast("Wird abgelegt …", null, null, 60000); let q; try { q = await rpc("scan_save", { path: r.path, text: x.value, title: t.value, account: +acc.value }); } finally { toast(""); } done = true; p.close(); toast(`In „${q.folder}“ abgelegt`); refresh(); }) }, "Ablegen")], leave: async () => done || await ask("Verwerfen", "Den Scan verwerfen?", "Verwerfen", true, "Weiter bearbeiten") });
+  })
+};

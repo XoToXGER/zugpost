@@ -23,6 +23,7 @@ Regeln:
 - Ein Termin ist ein Treffen, ein Anruf, ein Arztbesuch, eine Verabredung oder eine Einladung an die Person, wenn der Tag feststeht oder vorgeschlagen wird. Auch „Hast du am Samstag Zeit?“ ist ein Terminvorschlag.
 - Kein Termin sind Fristen, Zahlungs- und Lieferdaten, Werbung und Tage in der Vergangenheit. „Schick mir das bis Freitag“ ist eine Aufgabe mit Frist und kein Termin.
 - beginn und ende: Rechne Angaben wie „am Mittwoch um 15 Uhr“ mit den Tagen unter „Kalender“ in ein Datum um. Erfinde keine Uhrzeit.
+- Eingescannte Briefe: Rechnungen, Mahnungen, Anträge und Rückfragen von Behörden sind Aufgaben, die Frist ist das Zahlungsziel oder der genannte Stichtag. Einladungen und Vorladungen mit Tag sind Termine. Nenne im Titel den Absender des Briefs. Einzelne Buchstaben können falsch erkannt sein.
 - frist: nur, wenn die Mail eine Frist nennt. Rechne Angaben wie „bis Freitag“ vom Datum der Mail aus in ein Datum um.
 - wichtigkeit: hoch bei naher Frist oder ernsten Folgen, mittel bei normalen Bitten, niedrig bei Unverbindlichem.
 - titel und grund auf Deutsch. Sprich die Person im Grund mit „du“ an.
@@ -150,6 +151,8 @@ def meant(store, mid, force=False):
         return None, "Verschlüsselte Nachrichten gehen nie an eine KI."
     if store.get("ai_skip_private", True) and mu.hdr(h, "Sensitivity").strip().lower() in ("personal", "private", "company-confidential"):
         return None, "Vom Absender als privat oder vertraulich gekennzeichnet."
+    if m["sender"] in mine and mu.hdr(h, "X-Zugpost-Scan") and m["role"] in ("inbox", ""):  # mit der App eingescannter Brief
+        return ("scan", (m, c, c.text or "", "", names(store, acc))) if (c.text or "").strip() else (None, "Auf dem Scan wurde kein Text erkannt.")
     if m["role"] in ("sent", "drafts") or m["sender"] in mine:
         return None, "Diese Nachricht ist von dir."
     if refused(store, mid):
@@ -179,12 +182,12 @@ clip = lambda t, n: (t[:n] + " […]") if len(t) > n else t
 
 def prompt(store, kind, x):
     m, c, own, old, ns = x; d = datetime.fromtimestamp(m["date"]); safe = lambda t: re.sub(r"(?i)</?\s*mail\s*>", "", t or "")
-    who = {"direkt": "nur an diese Person", "name": "an mehrere Personen, darunter diese; ihr Name kommt im Text vor", "cc": "diese Person steht nicht unter „An“, sondern in Kopie oder in einem Verteiler"}[kind]
+    who = {"scan": "eingescannter Brief auf Papier, mit Texterkennung gelesen; er war an diese Person gerichtet", "direkt": "nur an diese Person", "name": "an mehrere Personen, darunter diese; ihr Name kommt im Text vor", "cc": "diese Person steht nicht unter „An“, sondern in Kopie oder in einem Verteiler"}[kind]
     open_ = [r[0] for r in store.all("SELECT t.title FROM tasks t JOIN messages o ON o.id=t.msg_id WHERE t.done=0 AND o.thread=? AND o.id!=? LIMIT 5", m["thread"], m["id"])]
     att = ", ".join(a["name"] for a in c.visible_attachments()[:8])
     return (f"Die Person heißt: {', '.join(ns) or 'unbekannt'}\nHeute: {date.today().isoformat()}\nDatum der Mail: {WD[d.weekday()]}, {d:%Y-%m-%d %H:%M}\nKalender: {', '.join(f"{WD[(d + timedelta(days=n)).weekday()][:2]} {d + timedelta(days=n):%Y-%m-%d}" for n in range(15))}\nEmpfang: {who}\n"
             + (f"Schon offene Aufgaben aus dieser Unterhaltung (nicht noch einmal vorschlagen): {'; '.join(open_)}\n" if open_ else "")
-            + f"<mail>\nVon: {safe(m['sender_name'] or m['sender'])}\nBetreff: {safe(m['subject'])}\n" + (f"Anhänge: {safe(att)}\n" if att else "") + f"\n{safe(clip(own.strip(), 6000))}\n" + (f"\nFrühere Nachricht, nur zum Verständnis:\n{safe(clip(old.strip(), 1500))}\n" if old.strip() else "") + "</mail>")
+            + f"<mail>\nVon: {'steht im Brief' if kind == 'scan' else safe(m['sender_name'] or m['sender'])}\nBetreff: {safe(m['subject'])}\n" + (f"Anhänge: {safe(att)}\n" if att else "") + f"\n{safe(clip(own.strip(), 6000))}\n" + (f"\nFrühere Nachricht, nur zum Verständnis:\n{safe(clip(old.strip(), 1500))}\n" if old.strip() else "") + "</mail>")
 
 
 def local_url(u):
@@ -304,7 +307,7 @@ def rate(store, kind, x):
         due = date.fromisoformat(line("frist", 10)); sent = datetime.fromtimestamp(x[0]["date"]).date(); due = due.isoformat() if sent <= due <= sent + timedelta(days=800) else ""
     except ValueError:
         due = ""
-    title = line("titel", 120); me = (kind == "direkt" or j.get("gemeint") is True) and bool(title); a, b = span(line("beginn", 16), line("ende", 16), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
+    title = line("titel", 120); me = (kind in ("direkt", "scan") or j.get("gemeint") is True) and bool(title); a, b = span(line("beginn", 16), line("ende", 16), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
     return dict(task=event or me and j.get("aufgabe") is True, kind="event" if event else "task", a=a, b=b, place=line("ort", 200) if event else "", prio=LEVEL.get(line("wichtigkeit", 10).lower(), 0), title=title, due="" if event else due, why=line("grund", 300))
 
 
@@ -336,6 +339,27 @@ def allowed(store, aid):
     return aid in store.get("ai_accounts", [])
 
 
+def scans(store, aid):
+    """Eingescannte Briefe, die von einem anderen Gerät im Ordner „Post“ angekommen sind"""
+    mine = [r[0].lower() for r in store.all("SELECT email FROM accounts WHERE kind='imap' AND owner=0")]
+    return [r[0] for r in store.all(f"SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.account_id=? AND f.role='' AND (f.name='{POST}' OR f.name LIKE '%/{POST}') AND m.deleted=0 AND m.date>? AND m.sender IN ({','.join('?' * len(mine))}) AND m.id NOT IN (SELECT msg_id FROM hints)", aid, int(time.time()) - 3 * 86400, *mine)] if mine and store.get("ai_on", False) else []
+
+
+def letter(store, acc, title, text, pdf, name="Scan.pdf"):
+    """Eingescannten Brief als Nachricht an sich selbst verpacken"""
+    t = re.sub(r"[ \t]+", " ", re.sub(r"[\x00-\x08\x0b-\x1f]", " ", text or "")).strip()[:60000]; m = mu.build((SCAN, acc["email"]), [(acc["realname"] or "", acc["email"])], [], [], "Post: " + (re.sub(r"\s+", " ", title or "").strip()[:120] or "Brief"), t or "Auf dem Scan wurde kein Text erkannt.", attachments=[(name, "application/pdf", pdf)], extra={"X-Zugpost-Scan": "1"})
+    return m.as_bytes()
+
+
+def guess(text):
+    """Vorschlag für den Titel: die erste Zeile, die nach einem Absender aussieht"""
+    for l in (text or "").splitlines()[:12]:
+        l = re.sub(r"\s+", " ", l).strip(" -·|_*")
+        if len(re.findall(r"[^\W\d_]", l)) >= 5 and not re.match(r"(?i)(herrn?|frau|familie|an|sehr geehrte|datum|telefon|tel\.?|fax|seite|www\.|e-?mail|\d)", l):
+            return l[:80]
+    return ""
+
+
 def queue(store, mids):
     """Neu angekommene Mails vormerken; geprüft wird nur in Konten, die du ausgewählt hast"""
     n = 0
@@ -357,6 +381,7 @@ def queue(store, mids):
     return n
 
 
+POST, SCAN = "Post", "Gescannte Post"
 VER = 2  # 2: erkennt auch Termine
 
 

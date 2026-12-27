@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import android.app.*;
 import android.content.*;
 import android.graphics.Bitmap;
+import android.util.Log;
 import android.net.Uri;
 import android.os.*;
 import android.provider.CalendarContract.*;
@@ -110,6 +111,13 @@ public class GeraetTest {
         py("import urllib.request,urllib.error\ntry:\n  urllib.request.urlopen('" + r + "/?state=x&code=1',timeout=10); raise AssertionError('offen')\nexcept urllib.error.HTTPError as e: assert e.code==400"); call("google_cancel", o());
         c.startActivity(new Intent(c, MainActivity.class).setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(3000); overlay(); until("Oberfläche", () -> js("String(typeof sys)+document.querySelectorAll('.mrw').length").matches("\"function[1-9]\\d*\""));
         js("sys('hold',{on:true})"); until("Dienst für die Anmeldung", () -> Fetch.Live.on); js("sys('hold',{on:false})"); js("window.INST=0;sys('install',{path:'/nicht/da'}).then(x=>INST=x,e=>INST='fehler')"); until("Installation", () -> js("String(INST)").matches("\"(ask|fehler)\"")); js("void Settings.ai()"); bild("ki"); js("while(stack.length)stack[stack.length-1].close()");
+    }
+
+    /** Texterkennung auf dem Gerät: Zeilen in der richtigen Reihenfolge, auch ohne die Meldebausteine von Google */
+    @Test public void eb_texterkennung() throws Exception {
+        Bitmap b = Bitmap.createBitmap(1240, 900, Bitmap.Config.ARGB_8888); android.graphics.Canvas v = new android.graphics.Canvas(b); v.drawColor(0xffffffff); android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG); p.setTextSize(44); String[] t = {"Stadtwerke Lindental", "Rechnung Nummer 4711", "Bitte zahlen Sie bis 15.01.2027"}; for (int i = 0; i < 3; i++) v.drawText(t[i], 90, 140 + i * 130, p); v.drawText("Betrag", 90, 620, p); v.drawText("84,20 EUR", 800, 620, p);
+        com.google.mlkit.vision.text.TextRecognizer x = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS); String s = Scan.lines(com.google.android.gms.tasks.Tasks.await(x.process(com.google.mlkit.vision.common.InputImage.fromBitmap(b, 0)), 60, TimeUnit.SECONDS)); x.close(); Log.i("Zugpost", "SCAN " + s.replace("\n", " | "));
+        assertTrue(s, s.startsWith("Stadtwerke Lindental\nRechnung")); assertTrue(s, s.contains("15.01.2027")); assertTrue(s, s.matches("(?s).*Betrag +84,20 EUR.*")); android.content.pm.PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), android.content.pm.PackageManager.GET_SERVICES | android.content.pm.PackageManager.GET_RECEIVERS); for (android.content.pm.ServiceInfo y : i.services) assertFalse(y.name, y.name.contains("datatransport"));
     }
 
     /** App-Sperre mit der Geräte-PIN: sperren, abbrechen, entsperren */

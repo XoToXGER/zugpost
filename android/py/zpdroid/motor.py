@@ -57,7 +57,7 @@ class Motor:
         try:
             new = net.Syncer(self.s, a, lambda t: self.emit("progress", t), lambda f: self.emit("changed"), ev).run(quick); keep = rules.apply(self.s, new); extras.autoreply(self.s, keep)
             try:
-                ki.queue(self.s, keep); sorter.incoming(self.s, keep)
+                ki.queue(self.s, keep + ki.scans(self.s, a["id"])); sorter.incoming(self.s, keep)
             except Exception:  # die KI darf den Abruf nie stören
                 import traceback; traceback.print_exc()
             self.state[i] = dict(ok=True, text=f"Abgeglichen um {datetime.now():%H:%M}", time=int(time.time())); self.arrived(keep)

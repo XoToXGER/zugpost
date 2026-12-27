@@ -211,6 +211,32 @@ def ai_scan(days=7):
     r = _ai(ki.scan, A.s, int(days), A.m.stop.is_set, lambda p: None, 40); A.m.emit("changed"); return r
 
 
+@api
+def scan_info(text=""):
+    return dict(title=ki.guess(text), accounts=[dict(id=a["id"], name=a["name"]) for a in A.s.all("SELECT * FROM accounts WHERE kind='imap' AND owner=0 AND enabled=1 ORDER BY position,id")], account=A.s.get("scan_account", 0))
+
+
+@api
+def scan_save(path, text, title, account):
+    """Eingescannten Brief als Nachricht im Ordner „Post“ ablegen; der PC holt ihn mit dem nächsten Abgleich"""
+    from .api import own_file
+    s = A.s; a = s.one("SELECT * FROM accounts WHERE id=? AND kind='imap' AND owner=0", int(account))
+    if not a:
+        raise Ask("Wähle ein E-Mail-Konto aus.")
+    with open(own_file(path), "rb") as f:
+        pdf = f.read(25_000_001)
+    if len(pdf) > 15_000_000:
+        raise Ask("Der Scan ist größer als 15 MB, das nehmen viele Anbieter nicht an. Scanne den Brief in mehreren Teilen.")
+    try:
+        fid = sorter.ensure(s, a["id"], ki.POST)[0]
+    except Exception:  # offline oder der Server erlaubt keine neuen Ordner
+        fid = (s.folder_by_role(a["id"], "inbox") or {"id": 0})["id"]
+        if not fid:
+            raise Ask("Der Ordner „Post“ lässt sich gerade nicht anlegen. Versuch es mit Internetverbindung noch einmal.")
+    i, _ = s.add_message(fid, ki.letter(s, a, title, text, pdf), None, 1); s.op(i, "append"); s.set("scan_account", a["id"]); ki.queue(s, [i]); A.m.push_soon(); A.m.ai(); A.m.emit("changed")
+    return dict(id=i, folder=s.one("SELECT name FROM folders WHERE id=?", fid)[0])
+
+
 def bars(mid):
     """Vorschläge von KI und Sortier-Assistent über einer Mail"""
     s = A.s; out = []; h = s.one("SELECT * FROM hints WHERE msg_id=?", mid)
