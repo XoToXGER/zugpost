@@ -4,6 +4,7 @@
 
 - Android: Post scannen. Brief fotografieren, Zugpost liest den Text auf dem Gerät und legt ihn als PDF im Ordner „Post“ ab. Der PC macht daraus Vorschläge für Aufgaben und Termine.
 - „Post scannen“ gibt es auch als Kurzbefehl: lange auf das App-Symbol drücken.
+- Automatische Mails, die nach Termin, Buchung oder Rechnung klingen, prüft die lokale KI jetzt mit. Mit Claude schaltest du das selbst ein. Newsletter und Werbung bleiben außen vor.
 
 ### Behoben
 

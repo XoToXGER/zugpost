@@ -23,6 +23,7 @@ Regeln:
 - Ein Termin ist ein Treffen, ein Anruf, ein Arztbesuch, eine Verabredung oder eine Einladung an die Person, wenn der Tag feststeht oder vorgeschlagen wird. Auch „Hast du am Samstag Zeit?“ ist ein Terminvorschlag.
 - Kein Termin sind Fristen, Zahlungs- und Lieferdaten, Werbung und Tage in der Vergangenheit. „Schick mir das bis Freitag“ ist eine Aufgabe mit Frist und kein Termin.
 - beginn und ende: Rechne Angaben wie „am Mittwoch um 15 Uhr“ mit den Tagen unter „Kalender“ in ein Datum um. Die Uhrzeit steht oft in einem anderen Satz als der Tag, zum Beispiel „Hast du am 3. März Zeit? Wir starten um 18 Uhr.“ Suche in der ganzen Mail danach. Erfinde keine Uhrzeit.
+- Automatisch verschickte Nachrichten: Ein Termin ist nur, was die Person gebucht oder vereinbart hat, zum Beispiel Arzt, Reise, Hotel, Werkstatt oder Veranstaltung. Eine Aufgabe ist nur eine Rechnung, die sie noch selbst bezahlen muss, oder eine Frist, die sie einhalten muss. Nichts davon bei Werbung, Angeboten, Versandmeldungen, Anmeldecodes und Beträgen, die abgebucht werden oder schon bezahlt sind.
 - Eingescannte Briefe: Rechnungen, Mahnungen, Anträge und Rückfragen von Behörden sind Aufgaben, die Frist ist das Zahlungsziel oder der genannte Stichtag. Einladungen und Vorladungen mit Tag sind Termine. Nenne im Titel den Absender des Briefs. Einzelne Buchstaben können falsch erkannt sein.
 - frist: nur, wenn die Mail eine Frist nennt. Rechne Angaben wie „bis Freitag“ vom Datum der Mail aus in ein Datum um.
 - wichtigkeit: hoch bei naher Frist oder ernsten Folgen, mittel bei normalen Bitten, niedrig bei Unverbindlichem.
@@ -136,6 +137,21 @@ def refused(store, mid, msg=None):
     len(seen) > 50000 and seen.clear(); seen[mid] = key; return False
 
 
+# Automatische Mails, die einen Termin oder eine offene Rechnung enthalten können; Versandmeldungen und Codes gehören nicht dazu
+USEFUL = re.compile(r"(?i)\btermin|buchung|\bgebucht|reservier|\bbooking|\breservation|appointment|\btickets?\b|check-?in\b|\babflug|\bflug(?:daten|zeiten|nummer)|\banreise|einladung|vorstellung|\brechnung|\binvoice|zahlungs(?:ziel|erinnerung|aufforderung)|mahnung|zahlbar|\bfällig|überweis|\bfrist|stichtag|\babholbereit")
+
+
+def auto_mails(store):
+    """Auch automatische Mails prüfen? Ohne eigene Wahl nur mit lokaler KI, dort kostet es nichts und bleibt im Haus"""
+    v = store.get("ai_auto_mails"); return store.get("ai_kind", "claude") == "local" if v is None else bool(v)
+
+
+def useful(h, subject, text):
+    """Klingt eine automatische Mail nach Termin oder Rechnung? Bei Verteilern und Abbestellbarem zählt nur der Betreff"""
+    bulk = any(mu.hdr(h, n).strip() for n in ("List-Id", "List-Unsubscribe", "List-Post")) or mu.hdr(h, "Precedence").strip().lower() in ("bulk", "list", "junk")
+    return bool(USEFUL.search(subject or "") or not bulk and USEFUL.search(text[:4000]))
+
+
 def wrote_to(store, addr):
     """Hast du dieser Adresse schon einmal geschrieben? Dann kennt sie deinen Hinweis in der Signatur."""
     return bool(addr) and bool(store.one("SELECT 1 FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='sent' AND instr(lower(m.rcpt),?)>0", addr.lower()))
@@ -168,10 +184,12 @@ def meant(store, mid, force=False):
         kind = "name" if to & mine else "cc"
     if force:
         return kind or "cc", (m, c, own, old, ns)
-    if m["role"] in ("junk", "trash") or c.calendar or not extras.human(h, m["sender"]):
-        return None, "Automatische Nachricht, Newsletter oder Einladung."
     if m["sender"] in store.get("ai_never", []):
         return None, "Für diesen Absender ausgeschaltet."
+    if m["role"] not in ("junk", "trash") and not c.calendar and to & mine and not extras.human(h, m["sender"]) and auto_mails(store) and useful(h, m["subject"], own):
+        return "auto", (m, c, own, "", ns)
+    if m["role"] in ("junk", "trash") or c.calendar or not extras.human(h, m["sender"]):
+        return None, "Automatische Nachricht, Newsletter oder Einladung."
     return (kind, (m, c, own, old, ns)) if kind else (None, "Du bist nicht persönlich angesprochen.")
 
 
@@ -182,7 +200,7 @@ clip = lambda t, n: (t[:n] + " […]") if len(t) > n else t
 
 def prompt(store, kind, x):
     m, c, own, old, ns = x; d = datetime.fromtimestamp(m["date"]); safe = lambda t: re.sub(r"(?i)</?\s*mail\s*>", "", t or "")
-    who = {"scan": "eingescannter Brief auf Papier, mit Texterkennung gelesen; er war an diese Person gerichtet", "direkt": "nur an diese Person", "name": "an mehrere Personen, darunter diese; ihr Name kommt im Text vor", "cc": "diese Person steht nicht unter „An“, sondern in Kopie oder in einem Verteiler"}[kind]
+    who = {"auto": "automatisch verschickte Nachricht an diese Person, zum Beispiel eine Buchung, Terminbestätigung oder Rechnung", "scan": "eingescannter Brief auf Papier, mit Texterkennung gelesen; er war an diese Person gerichtet", "direkt": "nur an diese Person", "name": "an mehrere Personen, darunter diese; ihr Name kommt im Text vor", "cc": "diese Person steht nicht unter „An“, sondern in Kopie oder in einem Verteiler"}[kind]
     open_ = [r[0] for r in store.all("SELECT t.title FROM tasks t JOIN messages o ON o.id=t.msg_id WHERE t.done=0 AND o.thread=? AND o.id!=? LIMIT 5", m["thread"], m["id"])]
     att = ", ".join(a["name"] for a in c.visible_attachments()[:8])
     return (f"Die Person heißt: {', '.join(ns) or 'unbekannt'}\nHeute: {date.today().isoformat()}\nDatum der Mail: {WD[d.weekday()]}, {d:%Y-%m-%d %H:%M}\nKalender: {', '.join(f"{WD[(d + timedelta(days=n)).weekday()][:2]} {d + timedelta(days=n):%Y-%m-%d}" for n in range(15))}\nEmpfang: {who}\n"
@@ -307,7 +325,7 @@ def rate(store, kind, x):
         due = date.fromisoformat(line("frist", 10)); sent = datetime.fromtimestamp(x[0]["date"]).date(); due = due.isoformat() if sent <= due <= sent + timedelta(days=800) else ""
     except ValueError:
         due = ""
-    title = line("titel", 120); me = (kind in ("direkt", "scan") or j.get("gemeint") is True) and bool(title); a, b = span(*clock(line("beginn", 16), line("ende", 16), (x[0]["subject"] or "") + "\n" + x[2]), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
+    title = line("titel", 120); me = (kind in ("direkt", "scan", "auto") or j.get("gemeint") is True) and bool(title); a, b = span(*clock(line("beginn", 16), line("ende", 16), (x[0]["subject"] or "") + "\n" + x[2]), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
     return dict(task=event or me and j.get("aufgabe") is True, kind="event" if event else "task", a=a, b=b, place=line("ort", 200) if event else "", prio=LEVEL.get(line("wichtigkeit", 10).lower(), 0), title=title, due="" if event else due, why=line("grund", 300))
 
 
@@ -507,7 +525,7 @@ def judge(store, hid, kind, x, force=False):
     if not store.one("SELECT 1 FROM hints WHERE id=? AND (status='wait' OR ?)", hid, int(force)):
         return False  # inzwischen verworfen
     store.update("hints", hid, status="open" if r["task"] else "none", rel=kind, prio=r["prio"], title=r["title"], due=r["due"], why=r["why"], error="", ver=VER, **{k: r[k] for k in ("kind", "a", "b", "place")})
-    if r["task"] and store.get("ai_auto", False) and r["kind"] == "task" and kind != "cc" and not force:
+    if r["task"] and store.get("ai_auto", False) and r["kind"] == "task" and kind not in ("cc", "auto") and not force:
         accept(store, hid)
     return r["task"]
 

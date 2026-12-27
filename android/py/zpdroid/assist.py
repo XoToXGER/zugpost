@@ -116,12 +116,12 @@ def google_save(d, i):
 
 
 # --- KI-Assistent ----------------------------------------------------------------
-AI = {"ai_on": bool, "ai_accounts": list, "ai_auto": bool, "ai_model": str, "ai_limit": float, "ai_workspace": str, "ai_names": str, "ai_skip_private": bool, "ai_notify": bool, "ai_never": list, "ai_known": bool, "ai_optout": list, "ai_sign": bool, "ai_notice": str}
+AI = {"ai_on": bool, "ai_accounts": list, "ai_auto": bool, "ai_model": str, "ai_limit": float, "ai_workspace": str, "ai_names": str, "ai_skip_private": bool, "ai_notify": bool, "ai_never": list, "ai_known": bool, "ai_auto_mails": bool, "ai_optout": list, "ai_sign": bool, "ai_notice": str}
 
 
 @api
 def ai_get():
-    s = A.s; g = s.get; return dict(on=g("ai_on", False), accounts=g("ai_accounts", []), auto=g("ai_auto", False), key=bool(net.secret_get("ai-key")), model=g("ai_model", ki.MODELS[0][0]), models=ki.MODELS, limit=g("ai_limit", 2), workspace=g("ai_workspace", ""), usage=ki.usage(s), names=g("ai_names", ""), skip_private=g("ai_skip_private", True), notify=g("ai_notify", False), never=g("ai_never", []), known=g("ai_known", False), optout=g("ai_optout", []), sign=g("ai_sign", True), notice=g("ai_notice", "") or ki.NOTICE, state=A.m.ai_state)
+    s = A.s; g = s.get; return dict(on=g("ai_on", False), accounts=g("ai_accounts", []), auto=g("ai_auto", False), key=bool(net.secret_get("ai-key")), model=g("ai_model", ki.MODELS[0][0]), models=ki.MODELS, limit=g("ai_limit", 2), workspace=g("ai_workspace", ""), usage=ki.usage(s), names=g("ai_names", ""), skip_private=g("ai_skip_private", True), notify=g("ai_notify", False), never=g("ai_never", []), known=g("ai_known", False), auto_mails=ki.auto_mails(s), optout=g("ai_optout", []), sign=g("ai_sign", True), notice=g("ai_notice", "") or ki.NOTICE, state=A.m.ai_state)
 
 
 @api

@@ -108,6 +108,15 @@ class Core(Base):
         d = "2027-01-16"; self.assertEqual(ki.clock(d, "", "Wir starten um 18 Uhr"), (d + "T18:00", "")); self.assertEqual(ki.clock(d, d, "von 18 bis 20 Uhr"), (d + "T18:00", d + "T20:00")); self.assertEqual(ki.clock(d, "", "10 Uhr oder 14 Uhr"), (d, ""), "nicht raten"); self.assertEqual(ki.clock(d + "T15:00", "", "Hast du Samstag Zeit?"), (d, ""), "erfunden"); self.assertEqual(ki.clock(d + "T15:00", "", "um halb vier"), (d + "T15:00", "")); self.assertEqual(ki.clock(d, "2027-01-18", "um 18 Uhr"), (d, "2027-01-18"), "mehrere Tage")
         D = (datetime.now() + timedelta(days=5)).date().isoformat(); self.f.answer = dict(YES, aufgabe=False, frist="", termin=True, beginn=D, ende="", ort="", titel="Grillen bei Jana"); i = self.mail("Hast du Samstag Zeit? Wir starten um 18 Uhr bei uns."); self.run_all(i); h = ki.of(self.s, i); self.assertEqual((h["a"], h["b"]), (D + "T18:00", D + "T19:00"))
 
+    def test_automatische_mails(self):
+        """Buchungen und Rechnungen prüfen, Werbung nicht; mit Claude nur auf Wunsch"""
+        s = self.s; un = {"List-Unsubscribe": "<x>"}; no = ("Praxis", "noreply@praxis.example"); K = lambda *a, **k: ki.meant(s, self.mail(*a, **k))[0]
+        self.assertIsNone(K("Ihr Termin am 14. Januar", frm=no), "Claude: aus"); s.set("ai_kind", "local"); s.set("ai_url", self.f.url); s.set("ai_local", "m")
+        for t, su, x, w in (("Ihr Termin am 14. Januar um 9 Uhr", "Bestätigung", None, "auto"), ("Hallo", "Ihre Buchungsbestätigung", un, "auto"), ("Der Betrag ist zahlbar bis 5.1.", "Dokument", None, "auto"), ("Jetzt Termin sichern und sparen", "20 % auf alles", un, None), ("Ihr Paket ist unterwegs", "Versand", None, None), ("Ihr Code lautet 1234", "Anmeldung", None, None)):
+            self.assertEqual(K(t, subject=su, frm=no, extra=x), w, su)
+        self.assertIsNone(K("Ihr Termin", frm=no, to=[("", "wer@z.example")])); s.set("ai_auto", True); self.f.answer = dict(YES, gemeint=False); i = self.mail("Rechnung, zahlbar bis 5.1.", frm=no); self.assertEqual(len(self.run_all(i)), 1); self.assertEqual(ki.of(s, i)["status"], "open", "nie von selbst anlegen"); self.assertIn("automatisch verschickte Nachricht", self.f.got[-1][2]["messages"][1]["content"])
+        ki.drop(s, ki.of(s, i)["id"], True); self.assertIsNone(K("Ihr Termin", frm=no), "Absender ausgeschaltet"); s.set("ai_never", []); s.set("ai_auto_mails", False); self.assertIsNone(K("Ihr Termin", frm=no)); s.set("ai_kind", "claude"); s.set("ai_auto_mails", True); self.assertEqual(K("Ihr Termin", frm=no), "auto")
+
     def test_auf_knopfdruck(self):
         """Ältere Mails prüfen, auch einsortierte; Geprüftes, Verworfenes und Fremdes nicht noch einmal"""
         s = self.s; f = s.insert("folders", account_id=self.a, path="Privat", name="Privat"); a = self.mail(); b = self.mail(frm=("Bo", "bo@y.example")); s.run("UPDATE messages SET folder_id=? WHERE id=?", f, b); old = self.mail(); s.run("UPDATE messages SET date=? WHERE id=?", int(time.time()) - 40 * 86400, old); self.mail("Rabatt", extra={"List-Unsubscribe": "<x>"}); self.mail("Hallo", to=[("", "x@z.example")]); s.set("ai_since", int(time.time()) + 99); seen = []

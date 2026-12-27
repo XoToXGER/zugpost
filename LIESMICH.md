@@ -198,7 +198,7 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 
 Der KI-Assistent prüft neue Mails, in denen du persönlich angesprochen bist, schätzt die Wichtigkeit ein und schlägt Aufgaben vor. Er ist ab Werk aus. Einschalten: Einstellungen > KI-Assistent.
 
-- **Wann wird geprüft?** Die Mail geht nur an dich, oder dein Name steht im neu geschriebenen Text. Newsletter, automatische Mails, Einladungen, Junk und verschlüsselte Mails gehen nie an die KI. Als privat oder vertraulich gekennzeichnete Mails auch nicht, das lässt sich ändern.
+- **Wann wird geprüft?** Die Mail geht nur an dich, oder dein Name steht im neu geschriebenen Text. Newsletter, Einladungen, Junk und verschlüsselte Mails gehen nie an die KI. Automatische Mails prüft sie nur, wenn sie nach Termin, Buchung oder Rechnung klingen. Mit lokaler KI ist das eingeschaltet, mit Claude aus, ändern unter „Feinheiten“. Als privat oder vertraulich gekennzeichnete Mails auch nicht, das lässt sich ändern.
 - **Welche Konten?** Nur die, die du anhakst. Bei Firmenmails muss die Firma zugestimmt haben.
 - **Termine:** Schlägt jemand ein Treffen mit festem Tag vor, bietet Zugpost einen Termin an. Er öffnet sich ausgefüllt und wird erst mit dem Speichern eingetragen, nie von allein.
 - **Ältere Mails prüfen:** Ansicht „KI-Vorschläge“ > „Mails jetzt prüfen“, wahlweise 3, 7, 30 oder 90 Tage zurück, höchstens 200 Mails auf einmal. In der App über den Blitz unter „Aufgaben“, höchstens 40.
