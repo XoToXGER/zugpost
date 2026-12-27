@@ -98,7 +98,7 @@ class Motor:
     def hinted(self, ids):
         hs = [h for h in (self.s.one("SELECT * FROM hints WHERE id=?", i) for i in ids) if h and h["status"] in ("open", "done")]
         if hs and self.s.get("ai_notify", False):
-            hide = self.s.get("notify_hide", False); done = all(h["status"] == "done" for h in hs); self.b.notify(json.dumps([dict(kind="hint", id=-500000, title="Aufgabe angelegt" if done else "Vorschlag für eine Aufgabe", text="" if hide else hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails")]))
+            hide = self.s.get("notify_hide", False); done = all(h["status"] == "done" for h in hs); self.b.notify(json.dumps([dict(kind="hint", id=-500000, title="Aufgabe angelegt" if done else "Terminvorschlag" if len(hs) == 1 and hs[0]["kind"] == "event" else "Vorschlag der KI", text="" if hide else hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails")]))
 
     def sort_ready(self):
         """Mails für freigeschaltete Ordner verschieben; die geöffnete bleibt liegen"""

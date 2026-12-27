@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ZUGPOST_NOWEB", "1")
 if hasattr(time, "tzset"):
     os.environ["TZ"] = "Europe/Berlin"; time.tzset()
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zugpost import extras, ki, mailutil as mu, net
 from zugpost.store import Store
 
@@ -90,6 +90,23 @@ class Core(Base):
         i = self.mail(); [h] = self.run_all(i); t = ki.accept(self.s, h); self.assertEqual(ki.accept(self.s, h), t, "nicht doppelt"); r = self.s.one("SELECT * FROM tasks"); self.assertEqual((r["title"], r["due"], r["priority"], r["msg_id"]), ("Angebot prüfen", soon(), 1, i)); ki.undo(self.s, h); self.assertIsNone(self.s.one("SELECT 1 FROM tasks")); self.assertEqual(self.run_all(i), [], "nicht noch einmal")
         self.s.set("ai_auto", True); i = self.mail(); self.run_all(i); self.assertEqual(ki.of(self.s, i)["status"], "done"); self.assertEqual(self.s.one("SELECT COUNT(*) FROM tasks")[0], 1); c = self.mail("Kai, machst du das?", to=[("", "b@z.example")], cc=[("", "kai@x.example")]); self.run_all(c); self.assertEqual(ki.of(self.s, c)["status"], "open", "Kopie bleibt Vorschlag")
         ki.drop(self.s, ki.of(self.s, c)["id"], True); self.assertEqual(self.s.get("ai_never"), ["eva@y.example"]); self.assertEqual(ki.queue(self.s, [self.mail()]), 0)
+
+    def test_termin(self):
+        """Termine erkennen, prüfen und eintragen; Fristen bleiben Aufgaben"""
+        s, d = self.s, (datetime.now() + timedelta(days=3)).date(); D = d.isoformat(); n = (d + timedelta(days=1)).isoformat(); T = lambda **k: dict(YES, aufgabe=False, frist="", termin=True, **{**dict(beginn="", ende="", ort=""), **k})
+        for k, w in ((dict(beginn=D + "T15:00"), (D + "T15:00", D + "T16:00")), (dict(beginn=D + " 15:00", ende=D + "T17:30"), (D + "T15:00", D + "T17:30")), (dict(beginn=D), (D, n)), (dict(beginn=D + "T15:00", ende=D + "T14:00"), (D + "T15:00", D + "T16:00")), (dict(beginn=D + "T15:00", ende="quatsch"), (D + "T15:00", D + "T16:00"))):
+            self.f.answer = T(**k); i = self.mail(); [h] = self.run_all(i); h = s.one("SELECT * FROM hints WHERE id=?", h); self.assertEqual((h["kind"], h["a"], h["b"], h["due"]), ("event", *w, ""), k); self.assertIn(f"{d:%d.%m.%Y}", ki.when(h))
+        for k in (dict(beginn="2001-01-01T10:00"), dict(beginn="morgen"), dict(beginn=""), dict(beginn="2999-01-01")):
+            self.f.answer = T(**k); i = self.mail(); self.assertEqual(self.run_all(i), [], k)
+        s.set("ai_auto", True); self.f.answer = T(beginn=D + "T15:00", ort="Büro\n2"); i = self.mail(); self.run_all(i); h = ki.of(s, i); self.assertEqual((h["status"], h["place"]), ("open", "Büro 2"), "Termine nie von selbst"); ki.accept(s, h["id"]); self.assertEqual(s.one("SELECT due FROM tasks")[0], D); t = self.f.got[-1][2]["messages"][0]["content"]; self.assertIn(f"{ki.WD[d.weekday()][:2]} {D}", t)
+        i = self.mail(); self.run_all(i); h = ki.of(s, i); ki.booked(s, h["id"], 7); self.assertEqual((ki.of(s, i)["status"], ki.of(s, i)["event_id"]), ("done", 7))
+
+    def test_auf_knopfdruck(self):
+        """Ältere Mails prüfen, auch einsortierte; Geprüftes, Verworfenes und Fremdes nicht noch einmal"""
+        s = self.s; f = s.insert("folders", account_id=self.a, path="Privat", name="Privat"); a = self.mail(); b = self.mail(frm=("Bo", "bo@y.example")); s.run("UPDATE messages SET folder_id=? WHERE id=?", f, b); old = self.mail(); s.run("UPDATE messages SET date=? WHERE id=?", int(time.time()) - 40 * 86400, old); self.mail("Rabatt", extra={"List-Unsubscribe": "<x>"}); self.mail("Hallo", to=[("", "x@z.example")]); s.set("ai_since", int(time.time()) + 99); seen = []
+        r = ki.scan(s, 7, note=seen.append); self.assertEqual((r["seen"], r["asked"], r["found"], sum(r["why"].values())), (4, 2, 2, 2)); self.assertEqual(seen[-1], (2, 2, 2)); self.assertEqual({h["msg_id"] for h in ki.pending(s)}, {a, b}); n = len(self.f.got); ki.drop(s, ki.of(s, a)["id"]); r = ki.scan(s, 7); self.assertEqual((r["asked"], len(self.f.got)), (0, n)); self.assertEqual(ki.scan(s, 90)["found"], 1)
+        self.f.answer = NO; c = self.mail(); self.assertEqual(ki.scan(s, 7)["found"], 0); self.assertEqual(ki.scan(s, 7)["asked"], 0); s.run("UPDATE hints SET ver=1 WHERE msg_id=?", c); self.assertEqual(ki.scan(s, 7)["asked"], 1, "vor der Terminerkennung geprüft"); e = [self.mail() for _ in range(3)]; self.assertEqual(ki.scan(s, 7, limit=2)["left"], 1); self.assertEqual(ki.scan(s, 7, stop=lambda: True)["asked"], 0)
+        self.f.code = 401; self.mail(); self.assertRaises(ki.Pause, ki.scan, s, 7); self.f.code = 200; self.assertEqual(ki.scan(s, 7)["asked"], 2, "nach dem Fehler noch da"); s.set("ai_accounts", []); self.assertEqual(ki.scan(s, 7)["seen"], 0)
 
     def test_verschoben(self):
         i = self.mail(uid=1); self.run_all(i); raw = self.s.raw(i); self.s.run("UPDATE messages SET deleted=1 WHERE id=?", i); f = self.s.insert("folders", account_id=self.a, path="X", name="X"); j, _ = self.s.add_message(f, raw, uid=5, date=int(time.time())); self.assertEqual(ki.queue(self.s, [j]), 0); self.assertEqual(ki.of(self.s, j)["title"], "Angebot prüfen"); self.assertEqual(len(self.f.got), 1); self.assertEqual(len(ki.pending(self.s)), 1)
@@ -177,6 +194,33 @@ class Gui(Base):
             self.f.code = 401; j = self.mail(); ki.queue(s, [j]); w.engine.ai(); until(lambda: w.engine.ai_state); self.assertEqual(ki.of(s, j)["status"], "wait"); n = len(self.f.got); w.engine.ai(); self.assertEqual(len(self.f.got), n); self.f.code = 200; w.engine.ai_reset(); until(lambda: ki.of(s, j)["status"] == "open"); A.apply_theme("dark"); w.hints_changed(); self.assertEqual(err, [])
         finally:
             net.secret_del("ai-key"); sys.excepthook = hook; w.quit()
+
+    def test_termin_und_knopf(self):
+        """Ansicht „KI-Vorschläge“: auf Knopfdruck prüfen, Termin eintragen, im Kalender zeigen"""
+        from PySide6.QtCore import QTimer
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QToolButton
+        from zugpost import app as A, ui_cal
+        q = QApplication.instance() or QApplication([]); err, hook = [], sys.excepthook; sys.excepthook = lambda *a: (err.append(a), traceback.print_exception(*a)); A.apply_theme("light"); s = self.s; s.set("module", 0); d = soon(3)
+
+        def until(f, t=20):
+            e = time.time() + t
+            while time.time() < e:
+                if f():
+                    return True
+                QTest.qWait(15); time.sleep(.003)
+            self.fail("Zeit abgelaufen")
+        self.f.answer = dict(YES, aufgabe=False, frist="", termin=True, beginn=d + "T15:00", ende="", ort="Vereinsheim", titel="Treffen mit Eva"); i = self.mail(); self.mail("Rabatt", extra={"List-Unsubscribe": "<x>"}); w = A.Main(s); w.show(); w.engine.sync = lambda *a: None; w.engine.push_soon = lambda *a: None; m = w.mail
+        try:
+            m.select_key(["unified"]); self.assertTrue(m.scan.isHidden()); m.select_key(["hints"]); self.assertFalse(m.scan.isHidden()); self.assertIn("Keine offenen", m.scan.t.text()); m.scan.b.click(); until(lambda: not m.scan.stop); self.assertIn("1 Vorschlag gefunden. 2 Mails durchgesehen, 1 davon", m.scan.t.text()); self.assertIn("Newsletter", m.scan.t.text()); self.assertEqual(m.ids(), [i])
+            btn = lambda t: next(b for b in m.reader.aiw.findChildren(QToolButton) if b.text() == t); seen = []
+
+            def save():
+                x = next(x for x in w.cal.findChildren(ui_cal.EventDialog) + w.findChildren(ui_cal.EventDialog) if x.isVisible()); seen.append((x.title.text(), x.loc.text(), x.d1.date().toString("yyyy-MM-dd"), x.t1.time().toString("HH:mm"))); x.ok()
+            QTimer.singleShot(200, save); btn("Termin eintragen …").click(); self.assertEqual(seen, [("Treffen mit Eva", "Vereinsheim", d, "15:00")]); e = s.one("SELECT * FROM events"); self.assertEqual(e["start"][:16], d + "T15:00"); h = ki.of(s, i); self.assertEqual((h["status"], h["event_id"]), ("done", e["id"])); self.assertEqual(s.one("SELECT COUNT(*) FROM tasks")[0], 0)
+            m.select_key(["unified"]); m.go(i); btn("Im Kalender zeigen").click(); self.assertEqual(w.cal.anchor.isoformat(), d); w.go(0); s.set("ai_on", False); m.select_key(["hints"]); self.assertIn("ausgeschaltet", m.scan.t.text() if not m.scan.last else (setattr(m.scan, "last", ""), m.scan.sync(), m.scan.t.text())[2]); self.assertEqual(err, [])
+        finally:
+            sys.excepthook = hook; w.quit()
 
     def test_schnellaktionen(self):
         from PySide6.QtCore import QPoint, Qt

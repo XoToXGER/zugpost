@@ -106,7 +106,7 @@ def samples(store, ids, n=4):
 
 
 LISTS = ("newsletter", "newsletters", "werbung", "infomails", "infopost")
-REAL = re.compile(r"(?i)rechnung|invoice|beleg|quittung|bestell|order|auftrag|liefer|versand|paket|sendung|buchung|booking|ticket|reservier|termin|zahlung|payment|mahnung|vertrag|konto|account|passwor|sicherheit|security|code|anmeld|login|kündig|verify|bestätig")
+REAL = re.compile(r"(?i)rechnung|invoice|beleg|quittung|bestell|order|auftrag|liefer|versand|paket|sendung|buchung|booking|ticket|reservier|termin|zahlung|payment|mahnung|vertrag|konto|account|passwor|sicherheit|security|(?:sicherheits|bestätigungs|zugangs|anmelde|einmal|verification |your |ihr |dein )code|code[: ]*\d|anmeld|login|kündig|verify|bestätig")
 
 
 def newsletter(store, ids):

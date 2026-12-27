@@ -6,7 +6,8 @@ from . import mailutil as mu, plat
 
 COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"),
            ("accounts", "owner", "INT DEFAULT 0"), ("accounts", "root", "TEXT DEFAULT ''"), ("accounts", "smtp_user", "TEXT DEFAULT ''"), ("accounts", "behalf", "INT DEFAULT 0"),
-           ("accounts", "proto", "TEXT DEFAULT 'imap'"), ("accounts", "pop_keep", "INT DEFAULT -1"))  # freigegebene Postfächer: Zugang über das Konto „owner“
+           ("accounts", "proto", "TEXT DEFAULT 'imap'"), ("accounts", "pop_keep", "INT DEFAULT -1"),
+           ("hints", "kind", "TEXT DEFAULT 'task'"), ("hints", "a", "TEXT DEFAULT ''"), ("hints", "b", "TEXT DEFAULT ''"), ("hints", "place", "TEXT DEFAULT ''"), ("hints", "event_id", "INT"), ("hints", "ver", "INT DEFAULT 1"))  # freigegebene Postfächer: Zugang über das Konto „owner“
 
 
 def migrate(store):

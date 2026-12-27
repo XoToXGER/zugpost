@@ -365,6 +365,23 @@ def pull(url, model, note=lambda p: None, stop=lambda: False):
         raise Problem("Der Download des Modells ist nicht vollständig. Versuch es noch einmal, er geht an derselben Stelle weiter.")
 
 
+def share(url, model):
+    """Anteil des Modells auf der Grafikkarte, 0..1; None, wenn es gerade nicht geladen ist"""
+    try:
+        p = next((p for p in ki.call(url + "/api/ps", timeout=10).get("models") or [] if p.get("name") == model or p.get("model") == model), None)
+    except (ki.Later, urllib.error.HTTPError, AttributeError):
+        return None
+    return round((p.get("size_vram") or 0) / max(p.get("size") or 1, 1), 2) if p else None
+
+
+def fresh(store):
+    """Bringt dieses Zugpost eine neuere Fassung von Ollama mit als die eingerichtete?"""
+    try:
+        return bool(store.get("ai_own")) and (plat.WIN or plat.MAC) and (home(store) / "programm" / "fassung.txt").read_text().split()[0] != F.VERSION
+    except (OSError, IndexError):
+        return False
+
+
 def measure(url, model):
     """(Wortteile je Sekunde, Anteil auf der Grafikkarte 0..1)"""
     try:

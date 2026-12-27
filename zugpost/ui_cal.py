@@ -597,7 +597,7 @@ class CalendarPage(QWidget):
         e = dict(id=None, calendar_id=self.default_cal(), uid=f"{uuid.uuid4()}@zugpost", summary="", location="", description="", start=f(a), end=f(b), allday=int(allday), tz="" if allday else ical.local_tz_name(), rrule="", exdates=[], recurrence_id="", reminder=-1 if allday else self.s.get("default_reminder", 15), status="free" if allday else "busy", private=0, category="", organizer="", attendees=[], sequence=0, **{}); e.update(kw)
         d = EventDialog(self, e)
         if d.exec():
-            i = self.store_event(d.e); self.refresh(); self.invite(i)
+            i = self.store_event(d.e); self.refresh(); self.invite(i); return i
 
     def scope(self, what):
         b = QMessageBox(self); b.setWindowTitle("Serientermin"); b.setText(f"Was möchtest du {what}?"); bs = [b.addButton(t, QMessageBox.AcceptRole) for t in ("Nur diesen", "Diesen und alle folgenden", "Ganze Serie")]; b.addButton("Abbrechen", QMessageBox.RejectRole); b.exec(); return {id(x): k for x, k in zip(bs, ("one", "rest", "all"))}.get(id(b.clickedButton()))

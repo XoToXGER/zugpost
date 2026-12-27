@@ -1,5 +1,5 @@
 import json, os, re, time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
@@ -472,7 +472,7 @@ class Reader(QWidget):
         if r:
             self.sow = O.reader_bar(self.p.main, r); self.bars.insertWidget(0, self.sow)
         h = self.mid and self.s.one("SELECT * FROM hints WHERE msg_id=?", self.mid)
-        if h and (h["status"] == "open" or h["status"] == "done" and self.s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"])):
+        if h and (h["status"] == "open" or h["status"] == "done" and (self.s.one("SELECT 1 FROM events WHERE id=? AND end>?", h["event_id"], date.today().isoformat()) if h["kind"] == "event" else self.s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"]))):
             self.aiw = K.reader_bar(self.p.main, h); self.bars.insertWidget(0, self.aiw)
 
     def bar(self, text, buttons=(), kind="bar"):
@@ -727,7 +727,7 @@ class MailPage(QWidget):
         self.split = QSplitter(); self.split.setHandleWidth(1); v.addWidget(self.split, 1); self.tree = Folders(); self.tree.setObjectName("folders"); self.tree.setHeaderHidden(True); self.tree.setIndentation(14); self.tree.setAcceptDrops(True); self.tree.setMinimumWidth(150)
         self.tree.itemCollapsed.connect(lambda i: self.fold(i, 1)); self.tree.itemExpanded.connect(lambda i: self.fold(i, 0)); self.tree.dropped.connect(self.move); self.tree.currentItemChanged.connect(self.folder_picked); self.tree.setContextMenuPolicy(Qt.CustomContextMenu); self.tree.customContextMenuRequested.connect(self.folder_menu); self.tree.menu.connect(self.folder_menu); self.split.addWidget(self.tree)
         self.inner = QSplitter(); self.inner.setHandleWidth(1); self.split.addWidget(self.inner); self.model = Model(self); left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(0)
-        top = QHBoxLayout(); top.setContentsMargins(14, 6, 6, 6); self.title = label("", "h1"); top.addWidget(self.title, 1); self.filter = combo([("", "Alle"), ("m.seen=0", "Ungelesen"), ("m.flagged=1", "Markiert"), ("m.has_att=1", "Mit Anhang"), ("m.importance>0", "Wichtig"), ("m.categories!=''", "Mit Kategorie"), ("m.flagged=1 AND m.due!=''", "Mit Fälligkeit"), ("ich", "An mich"), ("wir", "Erwähnt meinen Namen"), ("m.id IN (SELECT msg_id FROM hints WHERE status='open')", "Mit KI-Vorschlag"), ("m.id IN (SELECT msg_id FROM hints WHERE prio=1 AND status IN ('open','done','none'))", "Von der KI: wichtig")]); self.filter.setMaximumWidth(150); self.filter.currentIndexChanged.connect(self.reload); self.scope = combo([("all", "Alle Konten"), ("account", "Dieses Konto"), ("folder", "Dieser Ordner"), ("tree", "Mit Unterordnern")], self.s.get("search_scope", "all")); self.scope.setToolTip("Suchbereich"); self.scope.currentIndexChanged.connect(self.reload); self.scope.setMaximumWidth(150); self.scope.hide(); top.addWidget(self.scope); top.addWidget(self.filter); lv.addLayout(top)
+        top = QHBoxLayout(); top.setContentsMargins(14, 6, 6, 6); self.title = label("", "h1"); top.addWidget(self.title, 1); self.filter = combo([("", "Alle"), ("m.seen=0", "Ungelesen"), ("m.flagged=1", "Markiert"), ("m.has_att=1", "Mit Anhang"), ("m.importance>0", "Wichtig"), ("m.categories!=''", "Mit Kategorie"), ("m.flagged=1 AND m.due!=''", "Mit Fälligkeit"), ("ich", "An mich"), ("wir", "Erwähnt meinen Namen"), ("m.id IN (SELECT msg_id FROM hints WHERE status='open')", "Mit KI-Vorschlag"), ("m.id IN (SELECT msg_id FROM hints WHERE prio=1 AND status IN ('open','done','none'))", "Von der KI: wichtig")]); self.filter.setMaximumWidth(150); self.filter.currentIndexChanged.connect(self.reload); self.scope = combo([("all", "Alle Konten"), ("account", "Dieses Konto"), ("folder", "Dieser Ordner"), ("tree", "Mit Unterordnern")], self.s.get("search_scope", "all")); self.scope.setToolTip("Suchbereich"); self.scope.currentIndexChanged.connect(self.reload); self.scope.setMaximumWidth(150); self.scope.hide(); top.addWidget(self.scope); top.addWidget(self.filter); lv.addLayout(top); self.scan = K.ScanBar(main); lv.addWidget(self.scan)
         self.list = ListView(); self.list.window_page = self; self.list.setModel(self.model); self.list.setItemDelegate(Delegate(self)); self.list.setRootIsDecorated(False); self.list.setSelectionMode(QAbstractItemView.ExtendedSelection); self.list.setDragEnabled(True); self.list.setUniformRowHeights(False); self.list.setMouseTracking(True); self.list.setMinimumWidth(220)
         self.list.setSortingEnabled(False); self.list.header().setSectionsClickable(True); self.list.header().sectionClicked.connect(self.sort_clicked); self.list.header().setContextMenuPolicy(Qt.CustomContextMenu); self.list.header().customContextMenuRequested.connect(self.column_menu); self.list.setAccessibleName("Nachrichten")
         self.list.setContextMenuPolicy(Qt.CustomContextMenu); self.list.customContextMenuRequested.connect(lambda p: (m := QMenu(self), self.fill_more(m), m.exec(self.list.viewport().mapToGlobal(p)))); self.list.selectionModel().selectionChanged.connect(self.selected); self.list.doubleClicked.connect(self.opened); lv.addWidget(self.list, 1); self.inner.addWidget(left)
@@ -839,6 +839,12 @@ class MailPage(QWidget):
             self.main.show_outbox(); return
         self.main.sync_ribbon(); self.model.folded.clear(); self.current = list(k); self.s.set("last_folder", self.current); self.model.open.clear(); self.q.blockSignals(True); self.q.clear(); self.q.blockSignals(False); self.reload(); self.reader.clear(); self.list.scrollToTop()
 
+    def first(self):
+        """Oberste Mail auswählen, wenn noch keine ausgewählt ist"""
+        n = next((r for r, x in enumerate(self.model.rows) if x[0] == "m"), -1)
+        if n >= 0 and not self.ids():
+            self.list.setCurrentIndex(self.model.index(n, 0))
+
     def reload(self, *_):
         ids = set(self.ids()); cur = self.current_id(); k = self.current or ["unified"]; w, a, t = "0", [], ""; sb = self.list.verticalScrollBar().value()
         if k[0] == "folder":
@@ -865,7 +871,7 @@ class MailPage(QWidget):
             elif sc == "tree":
                 w += " AND f.account_id=? AND (f.id=? OR substr(f.name,1,?)=?)"; a += [f["account_id"], f["id"], len(f["name"]) + 1, f["name"] + "/"]
             w += " AND f.role NOT IN ('trash','junk')" if "ordner:" not in q and sc in ("all", "account") and not self.s.get("search_trash", False) else ""
-        self.scope.setVisible(bool(q) and k[0] == "folder")
+        self.scope.setVisible(bool(q) and k[0] == "folder"); self.scan.setVisible(k[0] == "hints" and not q); self.scan.sync()
         fl = self.filter.currentData()
         if fl in ("ich", "wir"):
             me = self.s.all("SELECT email,realname FROM accounts WHERE kind='imap'"); xs = [r[0] for r in me if r[0]] if fl == "ich" else []; ns = ['"' + r[1].replace('"', '""') + '"' for r in me if r[1].strip()] if fl == "wir" else []

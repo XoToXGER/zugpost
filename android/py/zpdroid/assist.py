@@ -163,7 +163,7 @@ def ai_test():
 
 
 def _hint(h):
-    return dict(h, level=ki.NAME.get(h["prio"], "Mittel"))
+    return dict(h, level=ki.NAME.get(h["prio"], "Mittel"), when=ki.when(h) if h["kind"] == "event" else "")
 
 
 @api
@@ -177,7 +177,9 @@ def hint_do(what, id=0):
     if what == "accept":
         r = ki.accept(s, id)
     elif what == "done":  # nach dem Bearbeiten von Hand: Aufgabe gibt es schon
-        s.update("hints", id[0], status="done", task_id=id[1])
+        s.update("hints", id[0], status="done", task_id=id[1], kind="task")
+    elif what == "event":  # der Termin ist gespeichert, eventuell im Kalender des Handys
+        ki.booked(s, id)
     elif what in ("drop", "never"):
         ki.drop(s, id, what == "never")
     elif what == "undo":
@@ -199,12 +201,22 @@ def ai_check(ids):
     A.m.emit("changed"); return dict(n=n, text=why)
 
 
+@api
+def ai_scan(days=7):
+    """Vorhandene Mails auf Wunsch prüfen, höchstens 40 auf einmal"""
+    if not A.s.get("ai_on", False) or not A.s.get("ai_accounts", []):
+        raise Ask("Schalte zuerst unter Einstellungen > KI-Assistent die KI ein und hake ein Konto an.")
+    if A.m.offline:
+        raise Ask("Offline: Die KI ist nicht erreichbar.")
+    r = _ai(ki.scan, A.s, int(days), A.m.stop.is_set, lambda p: None, 40); A.m.emit("changed"); return r
+
+
 def bars(mid):
     """Vorschläge von KI und Sortier-Assistent über einer Mail"""
     s = A.s; out = []; h = s.one("SELECT * FROM hints WHERE msg_id=?", mid)
     if h and (h["status"] == "open" or h["status"] == "done" and s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"])):
-        due = ("Fällig " + "{2}.{1}.".format(*h["due"].split("-"))) if h["due"] else "Ohne Frist"; done = h["status"] == "done"
-        out.append(dict(text=("Aufgabe angelegt: " if done else "") + f"{h['title']}\n{ki.NAME.get(h['prio'], 'Mittel')} · {due}" + (f" · {h['why']}" if h["why"] else ""), kind="ai", hint=_hint(h), buttons=[["Rückgängig", "h:undo"]] if done else [["Aufgabe anlegen", "h:accept"], ["Bearbeiten …", "h:edit"], ["Verwerfen", "h:drop"]]))
+        ev = h["kind"] == "event"; due = "Termin " + ki.when(h) + (f", {h['place']}" if h["place"] else "") if ev else ("Fällig " + "{2}.{1}.".format(*h["due"].split("-"))) if h["due"] else "Ohne Frist"; done = h["status"] == "done"
+        out.append(dict(text=("Aufgabe angelegt: " if done else "") + f"{h['title']}\n{ki.NAME.get(h['prio'], 'Mittel')} · {due}" + (f" · {h['why']}" if h["why"] else ""), kind="ai", hint=_hint(h), buttons=[["Rückgängig", "h:undo"]] if done else [["Termin eintragen …", "h:cal"], ["Als Aufgabe …", "h:edit"], ["Verwerfen", "h:drop"]] if ev else [["Aufgabe anlegen", "h:accept"], ["Bearbeiten …", "h:edit"], ["Als Termin …", "h:cal"], ["Verwerfen", "h:drop"]]))
     r = sorter.of(s, mid)
     if r:
         n = r["fname"][len(sorter.prefix(s, r["aid"])):]; out.append(dict(text=f"In „{n}“ einsortieren?", kind="ai", buttons=[["Verschieben", "s:yes"], [f"Immer „{n}“", "s:auto"], ["Nein", "s:no"]]))

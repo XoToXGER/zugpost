@@ -11,7 +11,7 @@ Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.18.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.18.1-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -21,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.18.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.18.1-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -29,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.18.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.18.1-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -200,6 +200,8 @@ Der KI-Assistent prüft neue Mails, in denen du persönlich angesprochen bist, s
 
 - **Wann wird geprüft?** Die Mail geht nur an dich, oder dein Name steht im neu geschriebenen Text. Newsletter, automatische Mails, Einladungen, Junk und verschlüsselte Mails gehen nie an die KI. Als privat oder vertraulich gekennzeichnete Mails auch nicht, das lässt sich ändern.
 - **Welche Konten?** Nur die, die du anhakst. Bei Firmenmails muss die Firma zugestimmt haben.
+- **Termine:** Schlägt jemand ein Treffen mit festem Tag vor, bietet Zugpost einen Termin an. Er öffnet sich ausgefüllt und wird erst mit dem Speichern eingetragen, nie von allein.
+- **Ältere Mails prüfen:** Ansicht „KI-Vorschläge“ > „Mails jetzt prüfen“, wahlweise 3, 7, 30 oder 90 Tage zurück, höchstens 200 Mails auf einmal. In der App über den Blitz unter „Aufgaben“, höchstens 40.
 - **Vorschläge** stehen über der Mail, unter „KI-Vorschläge“ im Ordnerbereich und oben bei den Aufgaben. Auf Wunsch legt Zugpost die Aufgaben automatisch an. Stehst du nur in Kopie, bleibt es beim Vorschlag.
 - **Claude:** braucht einen API-Schlüssel von platform.claude.com mit eigenem Guthaben, ein Claude-Abo gilt dafür nicht. Übertragen werden Absendername, Betreff, Datum, Text, ein Stück der zitierten Nachricht, Namen der Anhänge, dein Name und Titel offener Aufgaben aus derselben Unterhaltung. Die Monatsgrenze steht auf 2 USD.
 - **Lokale KI:** „KI auf diesem PC einrichten“ prüft Grafikkarte, Arbeitsspeicher und freien Platz, schlägt ein Modell vor, lädt nach deiner Zustimmung Ollama und das Modell und misst das Tempo. Unter Windows und macOS kommt Ollama direkt vom Hersteller und wird gegen fest hinterlegte Prüfsummen verglichen, unter CachyOS installiert es pacman. Es startet bei Bedarf, ist nur von diesem Rechner aus erreichbar und endet mit Zugpost. Ein vorhandenes Ollama im eigenen Netz trägst du unter „Andere Adresse“ ein. Deine Mails gehen nicht ins Internet.

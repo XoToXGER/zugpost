@@ -568,15 +568,33 @@ class Main(QMainWindow):
     def hinted(self, ids):
         self.hints_changed(); hs = [h for h in (self.store.one("SELECT * FROM hints WHERE id=?", i) for i in ids) if h and h["status"] in ("open", "done")]
         if hs:
-            t = hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails"; a = "Aufgabe angelegt" if all(h["status"] == "done" for h in hs) else "KI-Vorschlag"; self.say(f"{a}: {t}"); self.store.get("ai_notify", False) and self.notify(a, t)
+            t = hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails"; a = "Terminvorschlag" if len(hs) == 1 and hs[0]["kind"] == "event" and hs[0]["status"] == "open" else "Aufgabe angelegt" if all(h["status"] == "done" for h in hs) else "KI-Vorschlag"; self.say(f"{a}: {t}"); self.store.get("ai_notify", False) and self.notify(a, t)
 
     def ai_accept(self, i):
         ki.accept(self.store, i); self.say("Aufgabe angelegt"); self.hints_changed()
 
     def ai_edit(self, i):
-        h = self.store.one("SELECT * FROM hints WHERE id=?", i); m = self.store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = self.tasks.edit(None, h["title"], ki.note(m, h["why"]) if m else h["why"], h["msg_id"], h["due"], h["prio"])
+        h = self.store.one("SELECT * FROM hints WHERE id=?", i); m = self.store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = self.tasks.edit(None, h["title"], ki.note(m, h["why"]) if m else h["why"], h["msg_id"], h["due"] or h["a"][:10], h["prio"])
         if t:
-            self.store.update("hints", i, status="done", task_id=t); self.hints_changed()
+            self.store.update("hints", i, status="done", task_id=t, kind="task"); self.hints_changed()
+
+    def ai_event(self, i):
+        """Vorschlag im Terminfenster zeigen; eingetragen wird erst mit dem Speichern dort"""
+        h = self.store.one("SELECT * FROM hints WHERE id=?", i); m = self.store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); a = b = None; full = False
+        if h["a"]:
+            a, b, full = datetime.fromisoformat(h["a"]), datetime.fromisoformat(h["b"]), len(h["a"]) <= 10
+        elif h["due"]:
+            a = datetime.fromisoformat(h["due"]); full = True
+        e = self.cal.new_event(a, b, full, summary=h["title"], location=h["place"], description=ki.note(m, h["why"]) if m else h["why"])
+        if e:
+            t = self.store.one("SELECT start,end FROM events WHERE id=?", e); self.store.update("hints", i, kind="event", a=h["a"] or t["start"][:16], b=h["b"] or t["end"][:16]); ki.booked(self.store, i, e); self.say("Termin eingetragen"); self.hints_changed()
+
+    def ai_show(self, i):
+        e = self.store.one("SELECT e.* FROM events e JOIN hints h ON h.event_id=e.id WHERE h.id=?", i)
+        if e:
+            self.go(1); self.cal.goto(datetime.fromisoformat(e["start"][:10]).date())
+        else:
+            self.say("Diesen Termin gibt es nicht mehr.")
 
     def ai_drop(self, i, never=False):
         ki.drop(self.store, i, never); self.say("Vorschlag verworfen. Von diesem Absender kommt keiner mehr." if never else "Vorschlag verworfen"); self.hints_changed()

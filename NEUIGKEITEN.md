@@ -1,4 +1,10 @@
-## 0.18.1 (in Arbeit)
+## 0.18.1 (27.12.2026)
+
+### Neu
+
+- Die KI erkennt jetzt auch Termine. Ein Klick öffnet den ausgefüllten Termin, eingetragen wird er erst, wenn du speicherst. Aufgabe und Termin lassen sich gegeneinander tauschen.
+- „KI-Vorschläge“: Mit „Mails jetzt prüfen“ sieht die KI auch ältere und schon einsortierte Mails durch. Danach steht da, was gefunden wurde und was nicht an die KI ging. In der App: Aufgaben > Blitz.
+- KI auf diesem PC: Tempo und Grafikkarte stehen dauerhaft in den Einstellungen, dazu ein Knopf „Aktualisieren“ für Ollama und das Modell.
 
 ### Geändert
 

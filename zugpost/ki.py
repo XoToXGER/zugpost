@@ -10,15 +10,19 @@ API = "https://api.anthropic.com/v1/messages"
 MODELS = [("claude-haiku-5-5", "Haiku 5.5 (schnell und günstig)"), ("claude-sonnet-5-6", "Sonnet 5.6 (gründlicher, etwa 20-mal teurer)")]
 PRICE = {"claude-haiku-5-5": (.10, .50), "claude-sonnet-5-6": (2, 10)}  # USD je Million Tokens, Stand Dezember 2026
 LEVEL = {"hoch": 1, "mittel": 0, "niedrig": -1}; NAME = {1: "Hoch", 0: "Mittel", -1: "Niedrig"}
-SCHEMA = {"type": "object", "additionalProperties": False, "required": ["gemeint", "aufgabe", "titel", "frist", "wichtigkeit", "grund"], "properties": {
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["gemeint", "aufgabe", "termin", "beginn", "ende", "ort", "titel", "frist", "wichtigkeit", "grund"], "properties": {
     "gemeint": {"type": "boolean", "description": "Ist die Nutzerin oder der Nutzer persönlich angesprochen?"}, "aufgabe": {"type": "boolean", "description": "Muss diese Person etwas tun?"},
-    "titel": {"type": "string", "description": "Kurzer Aufgabentitel mit Verb, höchstens 80 Zeichen, sonst leer"}, "frist": {"type": "string", "description": "JJJJ-MM-TT, leer ohne Frist in der Mail"},
+    "termin": {"type": "boolean", "description": "Geht es um ein Treffen, einen Anruf oder einen anderen Termin mit festem Tag, bei dem diese Person dabei sein soll?"}, "beginn": {"type": "string", "description": "JJJJ-MM-TTTHH:MM, ohne genannte Uhrzeit nur JJJJ-MM-TT, leer ohne Termin"}, "ende": {"type": "string", "description": "wie beginn, leer wenn nicht genannt"}, "ort": {"type": "string", "description": "Ort oder Adresse des Termins, sonst leer"},
+    "titel": {"type": "string", "description": "Kurzer Titel der Aufgabe (mit Verb) oder des Termins (mit wem oder was), höchstens 80 Zeichen, sonst leer"}, "frist": {"type": "string", "description": "JJJJ-MM-TT, leer ohne Frist in der Mail"},
     "wichtigkeit": {"type": "string", "enum": ["hoch", "mittel", "niedrig"]}, "grund": {"type": "string", "description": "Ein kurzer Satz, der die Bewertung begründet"}}}
-SYSTEM = """Du sortierst E-Mails für eine Person und erkennst, ob diese Person selbst etwas tun muss.
+SYSTEM = """Du sortierst E-Mails für eine Person und erkennst, ob diese Person selbst etwas tun muss oder einen Termin hat.
 Regeln:
 - Eine Aufgabe gibt es nur, wenn die Person persönlich gemeint ist und etwas von ihr erwartet wird: antworten, prüfen, schicken, entscheiden, bezahlen, kommen, erledigen.
 - Keine Aufgabe bei reinen Informationen, Dank, Werbung, Bestätigungen oder wenn jemand anderes gemeint ist. Im Zweifel keine Aufgabe.
 - Steht bei „Empfang“, dass mehrere Personen angeschrieben sind, zählt nur eine namentliche Ansprache dieser Person mit einer Bitte an sie.
+- Ein Termin ist ein Treffen, ein Anruf, ein Arztbesuch, eine Verabredung oder eine Einladung an die Person, wenn der Tag feststeht oder vorgeschlagen wird. Auch „Hast du am Samstag Zeit?“ ist ein Terminvorschlag.
+- Kein Termin sind Fristen, Zahlungs- und Lieferdaten, Werbung und Tage in der Vergangenheit. „Schick mir das bis Freitag“ ist eine Aufgabe mit Frist und kein Termin.
+- beginn und ende: Rechne Angaben wie „am Mittwoch um 15 Uhr“ mit den Tagen unter „Kalender“ in ein Datum um. Erfinde keine Uhrzeit.
 - frist: nur, wenn die Mail eine Frist nennt. Rechne Angaben wie „bis Freitag“ vom Datum der Mail aus in ein Datum um.
 - wichtigkeit: hoch bei naher Frist oder ernsten Folgen, mittel bei normalen Bitten, niedrig bei Unverbindlichem.
 - titel und grund auf Deutsch. Sprich die Person im Grund mit „du“ an.
@@ -169,6 +173,7 @@ def meant(store, mid, force=False):
 
 
 # --- Anfrage ---------------------------------------------------------------
+WD = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 clip = lambda t, n: (t[:n] + " […]") if len(t) > n else t
 
 
@@ -177,7 +182,7 @@ def prompt(store, kind, x):
     who = {"direkt": "nur an diese Person", "name": "an mehrere Personen, darunter diese; ihr Name kommt im Text vor", "cc": "diese Person steht nicht unter „An“, sondern in Kopie oder in einem Verteiler"}[kind]
     open_ = [r[0] for r in store.all("SELECT t.title FROM tasks t JOIN messages o ON o.id=t.msg_id WHERE t.done=0 AND o.thread=? AND o.id!=? LIMIT 5", m["thread"], m["id"])]
     att = ", ".join(a["name"] for a in c.visible_attachments()[:8])
-    return (f"Die Person heißt: {', '.join(ns) or 'unbekannt'}\nHeute: {date.today().isoformat()}\nDatum der Mail: {['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][d.weekday()]}, {d:%Y-%m-%d %H:%M}\nEmpfang: {who}\n"
+    return (f"Die Person heißt: {', '.join(ns) or 'unbekannt'}\nHeute: {date.today().isoformat()}\nDatum der Mail: {WD[d.weekday()]}, {d:%Y-%m-%d %H:%M}\nKalender: {', '.join(f"{WD[(d + timedelta(days=n)).weekday()][:2]} {d + timedelta(days=n):%Y-%m-%d}" for n in range(15))}\nEmpfang: {who}\n"
             + (f"Schon offene Aufgaben aus dieser Unterhaltung (nicht noch einmal vorschlagen): {'; '.join(open_)}\n" if open_ else "")
             + f"<mail>\nVon: {safe(m['sender_name'] or m['sender'])}\nBetreff: {safe(m['subject'])}\n" + (f"Anhänge: {safe(att)}\n" if att else "") + f"\n{safe(clip(own.strip(), 6000))}\n" + (f"\nFrühere Nachricht, nur zum Verständnis:\n{safe(clip(old.strip(), 1500))}\n" if old.strip() else "") + "</mail>")
 
@@ -286,6 +291,9 @@ def local(store, text, system=None, schema=None):
         if e.code == 404:
             raise Pause(f"Das Modell „{model}“ ist in Ollama nicht installiert.") from e
         raise Later(f"Die lokale KI meldet einen Fehler ({e.code}): {getattr(e, 'text', '')}") from e
+    n, t = r.get("eval_count") or 0, (r.get("eval_duration") or 0) / 1e9
+    if n >= 20 and t > 0:
+        store.set("ai_speed", {**store.get("ai_speed", {}), "tempo": round(n / t, 1), "modell": model})
     return (r.get("message") or {}).get("content", "")
 
 
@@ -296,8 +304,31 @@ def rate(store, kind, x):
         due = date.fromisoformat(line("frist", 10)); sent = datetime.fromtimestamp(x[0]["date"]).date(); due = due.isoformat() if sent <= due <= sent + timedelta(days=800) else ""
     except ValueError:
         due = ""
-    title = line("titel", 120); yes = j.get("aufgabe") is True and (kind == "direkt" or j.get("gemeint") is True) and bool(title)
-    return dict(task=yes, prio=LEVEL.get(line("wichtigkeit", 10).lower(), 0), title=title, due=due, why=line("grund", 300))
+    title = line("titel", 120); me = (kind == "direkt" or j.get("gemeint") is True) and bool(title); a, b = span(line("beginn", 16), line("ende", 16), datetime.fromtimestamp(x[0]["date"])) if j.get("termin") is True else ("", ""); event = me and bool(a)
+    return dict(task=event or me and j.get("aufgabe") is True, kind="event" if event else "task", a=a, b=b, place=line("ort", 200) if event else "", prio=LEVEL.get(line("wichtigkeit", 10).lower(), 0), title=title, due="" if event else due, why=line("grund", 300))
+
+
+def span(a, b, sent):
+    """Beginn und Ende eines erkannten Termins prüfen. Ganze Tage als Datum (Ende ist der Tag danach), sonst Datum mit Uhrzeit; ("", ""), wenn etwas nicht stimmt"""
+    def get(t):
+        try:
+            return datetime.fromisoformat(t.replace(" ", "T")).replace(tzinfo=None) if re.match(r"\d{4}-\d\d-\d\d", t) else None
+        except ValueError:
+            return None
+    x, y = get(a), get(b)
+    if not x or not sent.date() <= x.date() <= sent.date() + timedelta(days=800):
+        return "", ""
+    if len(a) <= 10:
+        y = y if y and x.date() <= y.date() <= x.date() + timedelta(days=60) else x; return x.date().isoformat(), (y.date() + timedelta(days=1)).isoformat()
+    y = y if y and len(b) > 10 and x < y <= x + timedelta(days=14) else x + timedelta(hours=1); return x.isoformat(timespec="minutes"), y.isoformat(timespec="minutes")
+
+
+def when(h):
+    """Zeitraum eines erkannten Termins in Worten"""
+    x, y = datetime.fromisoformat(h["a"]), datetime.fromisoformat(h["b"]); d = lambda t: f"{WD[t.weekday()][:2]}, {t:%d.%m.%Y}"
+    if len(h["a"]) <= 10:
+        y -= timedelta(days=1); return d(x) + (f" bis {d(y)}" if y > x else "")
+    return f"{d(x)}, {x:%H:%M} bis " + (f"{y:%H:%M}" if x.date() == y.date() else f"{d(y)}, {y:%H:%M}")
 
 
 # --- Warteschlange und Vorschläge -------------------------------------------
@@ -326,6 +357,48 @@ def queue(store, mids):
     return n
 
 
+VER = 2  # 2: erkennt auch Termine
+
+
+def candidates(store, days):
+    """Noch nicht geprüfte Mails der freigegebenen Konten, die neuesten zuerst; auch schon einsortierte"""
+    acc = store.get("ai_accounts", []); return [r[0] for r in store.all(f"SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id LEFT JOIN hints h ON h.msg_id=m.id WHERE f.account_id IN ({','.join('?' * len(acc))}) AND f.role IN ('inbox','') AND m.deleted=0 AND m.date>? AND (h.id IS NULL OR h.status IN ('wait','old','hand') OR h.status='none' AND h.ver<?) ORDER BY m.date DESC", *acc, int(time.time()) - days * 86400, VER)] if acc else []
+
+
+def scan(store, days, stop=lambda: False, note=lambda p: None, limit=200):
+    """Vorhandene Mails auf Wunsch durchsehen. {seen, asked, found, left, why: {Grund: Anzahl}}"""
+    ids = candidates(store, days); out = dict(seen=0, asked=0, found=0, left=0, why={}); todo = []
+    for i in ids:
+        if stop():
+            return out
+        kind, x = meant(store, i); out["seen"] += 1
+        if kind:
+            todo.append(i)
+        else:
+            out["why"][x] = out["why"].get(x, 0) + 1
+    out["left"] = max(0, len(todo) - limit); todo = todo[:limit]
+    for n, i in enumerate(todo):
+        if stop():
+            break
+        note((n, len(todo), out["found"])); m = store.one("SELECT msgid,thread FROM messages WHERE id=?", i); kind, x = meant(store, i)
+        if not kind:
+            continue
+        h = of(store, i) or m["msgid"] and store.one("SELECT * FROM hints WHERE msgid=?", m["msgid"])
+        if h and h["status"] in ("open", "done", "drop"):
+            continue
+        hid = h["id"] if h else store.insert("hints", msg_id=i, msgid=m["msgid"] or "", made=int(time.time())); store.update("hints", hid, status="hand", rel=kind, msg_id=i)
+        try:
+            out["found"] += bool(judge(store, hid, kind, x, True)); out["asked"] += 1
+        except (Pause, Later):
+            store.update("hints", hid, status="old"); raise
+    note((len(todo), len(todo), out["found"])); return out
+
+
+def booked(store, hid, event_id=None):
+    """Aus dem Vorschlag wurde ein Termin"""
+    store.update("hints", hid, status="done", event_id=event_id)
+
+
 def note(m, why):
     return f"Von {m['sender_name'] or m['sender']}: {m['subject'] or '(kein Betreff)'}" + (f"\n\n{why}" if why else "")
 
@@ -335,7 +408,7 @@ def accept(store, hid, **kw):
     h = store.one("SELECT * FROM hints WHERE id=?", hid)
     if not h or h["status"] == "done":
         return h and h["task_id"]
-    m = store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = store.insert("tasks", **{**dict(title=h["title"], notes=note(m, h["why"]) if m else h["why"], due=h["due"], priority=h["prio"], msg_id=h["msg_id"]), **kw}); store.update("hints", hid, status="done", task_id=t); return t
+    m = store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = store.insert("tasks", **{**dict(title=h["title"], notes=note(m, h["why"]) if m else h["why"], due=h["due"] or h["a"][:10], priority=h["prio"], msg_id=h["msg_id"]), **kw}); store.update("hints", hid, status="done", task_id=t); return t
 
 
 def undo(store, hid):
@@ -351,7 +424,7 @@ def drop(store, hid, never=False):
 
 def pending(store):
     """Offene Vorschläge, das Wichtigste und Dringendste zuerst"""
-    return store.all("SELECT h.*,m.subject,m.sender,m.sender_name,m.date FROM hints h JOIN messages m ON m.id=h.msg_id WHERE h.status='open' AND m.deleted=0 ORDER BY h.prio DESC,h.due='',h.due,m.date DESC")
+    return store.all("SELECT h.*,m.subject,m.sender,m.sender_name,m.date FROM hints h JOIN messages m ON m.id=h.msg_id WHERE h.status='open' AND m.deleted=0 ORDER BY h.prio DESC,h.due||h.a='',h.due||h.a,m.date DESC")
 
 
 def of(store, mid):
@@ -386,8 +459,8 @@ def judge(store, hid, kind, x, force=False):
         h = store.one("SELECT tries FROM hints WHERE id=?", hid); store.update("hints", hid, tries=h["tries"] + 1, error=str(e)[:200], **({"status": "none", "why": "Die KI hat keine brauchbare Antwort geliefert."} if h["tries"] >= 2 or force else {})); return False
     if not store.one("SELECT 1 FROM hints WHERE id=? AND (status='wait' OR ?)", hid, int(force)):
         return False  # inzwischen verworfen
-    store.update("hints", hid, status="open" if r["task"] else "none", rel=kind, prio=r["prio"], title=r["title"], due=r["due"], why=r["why"], error="")
-    if r["task"] and store.get("ai_auto", False) and kind != "cc" and not force:
+    store.update("hints", hid, status="open" if r["task"] else "none", rel=kind, prio=r["prio"], title=r["title"], due=r["due"], why=r["why"], error="", ver=VER, **{k: r[k] for k in ("kind", "a", "b", "place")})
+    if r["task"] and store.get("ai_auto", False) and r["kind"] == "task" and kind != "cc" and not force:
         accept(store, hid)
     return r["task"]
 
@@ -402,13 +475,13 @@ def check_now(store, mid):
         return None, x
     h = of(store, mid)
     if h and h["status"] == "done":
-        return h["id"], "Dazu gibt es schon eine Aufgabe."
+        return h["id"], "Dazu gibt es schon eine Aufgabe oder einen Termin."
     hid = h["id"] if h else store.insert("hints", msg_id=mid, msgid=m["msgid"] or "", status="hand", rel=kind, made=int(time.time()))
     try:
         judge(store, hid, kind, x, True)
     except (Pause, Later):
         h or store.run("DELETE FROM hints WHERE id=?", hid); raise
-    h = of(store, mid); return (hid, "") if h["status"] == "open" else (None, "Keine Aufgabe erkannt. " + h["why"])
+    h = of(store, mid); return (hid, "") if h["status"] == "open" else (None, "Keine Aufgabe und keinen Termin erkannt. " + h["why"])
 
 
 def probe(store):

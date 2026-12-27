@@ -1,5 +1,5 @@
 """Updates, Google-Anmeldung, KI und Sortieren in der App: python android/tests/test_assist.py [Browser] [Bilderordner]"""
-import base64, hashlib, http.server, json, os, re, sys, tempfile, threading, time, urllib.parse, urllib.request
+import base64, datetime, hashlib, http.server, json, os, re, sys, tempfile, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; os.environ["ZUGPOST_ANDROID"] = "1"; sys.path[:0] = [str(HERE), str(HERE.parent.parent), str(HERE.parent.parent / "tests")]
 import types
@@ -49,6 +49,8 @@ class H(http.server.BaseHTTPRequestHandler):
             r = dict(gruppen=[dict(nr=int(m[1]), ordner="Newsletter" if "news" in m[2] else "") for m in re.finditer(r"(?m)^(\d+)\. (.*)$", p)])
         else:
             r = dict(gemeint=True, aufgabe="bitte" in p.lower(), titel="Angebot prüfen", frist="", wichtigkeit="hoch", grund="Lena bittet dich um eine Rückmeldung.")
+            if "Vereinsheim" in p:
+                r.update(termin=True, beginn=(datetime.date.today() + datetime.timedelta(days=3)).isoformat() + "T15:00", ende="", ort="Vereinsheim", titel="Schlüssel holen", grund="Miriam schlägt einen Tag vor.")
         self.out({"content": [{"type": "text", "text": json.dumps(r)}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 100}})
 
 
@@ -92,6 +94,9 @@ with sync_playwright() as p:
     put("Angebot", "Hallo Kim,\n\nkannst du bitte das Angebot prüfen?\n\nLena", ("Lena Voss", "lena@voss.example")); put("Info", "Nur zur Kenntnis, Kim.", ("Bo", "bo@x.example")); api.A.m.sync(); until(lambda: s().one("SELECT 1 FROM hints WHERE status='open'")); ok(s().one("SELECT COUNT(*) FROM hints WHERE status='open'")[0] == 1, "nur die Bitte"); api.A.m.emit("changed"); time.sleep(.6)
     T("Angebot").click(); T("Lena bittet dich").wait_for(); shot("vorschlag"); R("button", "Aufgabe anlegen").click(); T("Aufgabe angelegt: Angebot prüfen").wait_for(); ok(s().one("SELECT title,priority FROM tasks")["priority"] == 1, "Aufgabe"); R("button", "Rückgängig").last.click(); until(lambda: not s().one("SELECT 1 FROM tasks")); done += 1; home()
     s().run("UPDATE hints SET status='open' WHERE msg_id=(SELECT id FROM messages WHERE subject='Angebot')"); x.evaluate("module(3)"); T("Vorschläge der KI (1)").wait_for(); shot("aufgaben"); R("button", "Bearbeiten").click(); x.locator(".page input").first.fill("Angebot Zaun prüfen"); R("button", "Speichern").click(); until(lambda: s().one("SELECT 1 FROM tasks WHERE title='Angebot Zaun prüfen'") and s().one("SELECT 1 FROM hints WHERE status='done'")); until(lambda: x.locator(".aibox").count() == 0); done += 1
+    # Termin: auf Knopfdruck prüfen, Formular ist ausgefüllt, eingetragen wird erst mit „Speichern“
+    put("Schlüssel", "Hallo Kim, holst du den Schlüssel am Mittwoch um 15 Uhr im Vereinsheim ab?", ("Miriam", "miriam@verein.example")); s().set("ai_since", int(time.time()) + 999); api.A.m.sync(); until(lambda: s().one("SELECT 1 FROM messages WHERE subject='Schlüssel'")); home(); x.evaluate("module(3)"); R("button", "Mails auf Aufgaben und Termine prüfen").click(); T("Mails der letzten 7 Tage").click(); T("1 Vorschlag gefunden").wait_for(); shot("pruefen"); R("button", "OK").click()
+    T("Termin " + ki.WD[(datetime.date.today() + datetime.timedelta(days=3)).weekday()][:2]).wait_for(); shot("termin"); R("button", "Termin eintragen").click(); until(lambda: x.locator(".page input").first.input_value() == "Schlüssel holen"); ok(x.locator(".page input[type=time]").first.input_value() == "15:00", "Uhrzeit"); ok(not s().one("SELECT 1 FROM events"), "noch nicht eingetragen"); R("button", "Speichern").click(); T("Termin gespeichert").wait_for(); until(lambda: s().one("SELECT 1 FROM hints WHERE kind='event' AND status='done'")); done += 1; s().set("ai_since", 0); home()
     # Hinweis unter eigenen Mails, Widerspruch
     x.evaluate("void Compose.open({to:'bo@x.example'})"); until(lambda: "KI-Modell" in x.locator("#ed").inner_text()); done += 1; shot("hinweis"); home(); x.get_by_role("button", name="Verwerfen").count() and R("button", "Verwerfen").click(); n = len(H.prompts); put("Lieber nicht", "Kannst du bitte antworten? Keine KI gewünscht.", ("Ute", "ute@x.example")); api.A.m.sync(); until(lambda: s().get("ai_optout") == ["ute@x.example"]); ok(len(H.prompts) == n, "nichts an die KI"); r = json.loads(api.call("ai_set", json.dumps(dict(key="ai_notice", value="Hier hilft eine KI.")))); ok(not r["ok"], "Hinweis braucht den Satz")
     # Ist die KI nicht erreichbar, wartet die Mail
