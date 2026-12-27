@@ -1,6 +1,6 @@
 # Zugpost für CachyOS und Arch Linux. Installieren mit: makepkg -si
 pkgname=zugpost
-pkgver=0.14.0
+pkgver=0.15.0
 pkgrel=1
 pkgdesc="E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm"
 arch=('any')
@@ -26,4 +26,5 @@ package() {
   install -Dm644 data/zugpost.desktop "$pkgdir/usr/share/applications/zugpost.desktop"
   install -Dm644 data/zugpost.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/zugpost.svg"
   install -Dm644 LIESMICH.md "$pkgdir/usr/share/doc/zugpost/LIESMICH.md"
+  install -Dm644 NEUIGKEITEN.md "$pkgdir/usr/share/doc/zugpost/NEUIGKEITEN.md"
 }

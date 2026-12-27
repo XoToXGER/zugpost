@@ -1,4 +1,4 @@
-# Zugpost 0.14
+# Zugpost 0.15
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -11,7 +11,7 @@ Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.14.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.15.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -21,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.14.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.15.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -29,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.14.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.15.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -178,7 +178,7 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 
 **Neue Mails:** Einstellungen > Sortieren. Für jeden Ordner gilt „Nachfragen“, „Automatisch“ oder „Nichts tun“. Beim Nachfragen steht der Vorschlag über der geöffneten Mail. Automatisch verschoben wird erst, wenn du die Mail gelesen hast; das lässt sich umstellen. Verschiebst du Mails von Hand, merkt sich Zugpost den Absender. Ab dem zweiten Mal darf er automatisch einsortiert werden, wenn der Ordner dafür freigegeben ist.
 
-**Updates:** Hilfe > Auf Updates prüfen. Zugpost lädt die Datei, vergleicht die Prüfsumme und installiert sie. Unter Linux fragt das System nach deinem Passwort, auf dem Mac ziehst du Zugpost selbst in „Programme“. Auf Wunsch sieht Zugpost einmal am Tag nach und sagt nur Bescheid (Einstellungen > Allgemein). Dabei erfährt GitHub deine Internetadresse, sonst nichts.
+**Updates:** Hilfe > Auf Updates prüfen. Zugpost lädt die Datei, vergleicht die Prüfsumme und installiert sie. Unter Linux fragt das System nach deinem Passwort, auf dem Mac ziehst du Zugpost selbst in „Programme“. Ab 0.15 sieht Zugpost bei jedem Start nach und zeigt eine neue Version mit ihren Änderungen an. „Überspringen“ verschiebt sie bis zum nächsten Start. Abschalten kannst du das per Häkchen im Fenster oder unter Einstellungen > Allgemein. Dabei erfährt GitHub deine Internetadresse, sonst nichts. Alle Änderungen stehen unter Hilfe > Neuigkeiten.
 
 ## Neu in 0.12: KI-Assistent (PC)
 

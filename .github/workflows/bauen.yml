@@ -138,10 +138,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: {pattern: paket-*, path: pakete, merge-multiple: true}
+      # Die Android-App wird mit dem eigenen Schlüssel außerhalb gebaut und liegt fertig im Zweig android-paket.
+      - uses: actions/checkout@v5
+        with: {ref: android-paket, path: android-paket}
+      - run: cp android-paket/*-Android.apk pakete/
       - env: {GH_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
         run: |
           [ -n "$GH_TOKEN" ] || { echo "Das Geheimnis UPDATE_TOKEN fehlt"; exit 1; }
           v=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('zugpost/__init__.py').read())[1])"); ls -l pakete
-          [ "$(ls pakete | wc -l)" = 3 ]
+          [ "$(ls pakete | wc -l)" = 4 ]
           gh release create "v$v" pakete/* -R XoToXGER/zugpost-updates --title "Zugpost $v" --notes-file NEUIGKEITEN.md
           gh api repos/XoToXGER/zugpost-updates/releases/latest --jq '.tag_name, (.assets[] | .name + " " + (.digest // "ohne Prüfsumme"))'

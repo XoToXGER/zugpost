@@ -25,6 +25,12 @@ def number(v):
     m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", (v or "").strip()); return tuple(int(x or 0) for x in m.groups()) if m else ()
 
 
+def news(text, since=None):
+    """Aus der Änderungsliste nur die Abschnitte, die neuer als „since“ sind; ohne Abschnitte der ganze Text"""
+    ps = re.split(r"(?m)^(?=## \d+\.\d+)", text or ""); ps = [(number(m[1]), p.strip()) for p in ps if (m := re.match(r"## (\d+\.\d+(?:\.\d+)?)", p))]
+    return "\n\n".join(p for v, p in ps if v > number(since or VERSION)) if ps else (text or "").strip()
+
+
 def packaged():
     """Lässt sich diese Installation selbst aktualisieren?"""
     if plat.WIN or plat.MAC:

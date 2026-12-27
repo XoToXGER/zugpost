@@ -67,6 +67,7 @@ class Fall(unittest.TestCase):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
         from zugpost import app as A
+        from zugpost import ui_common as C
         from zugpost.ui_update import UpdateDialog
         q = QApplication.instance() or QApplication([]); err, hook = [], sys.excepthook; sys.excepthook = lambda *a: (err.append(a), traceback.print_exception(*a)); A.apply_theme("light"); w = A.Main(self.s); w.show(); w.engine.sync = lambda *a: None
 
@@ -80,7 +81,10 @@ class Fall(unittest.TestCase):
                 w.check_updates(); d = w.findChild(UpdateDialog); until(lambda: "99.1.0 ist verfügbar" in d.head.text()); self.assertIn("alles", d.notes.toPlainText()); d.go.click(); until(lambda: "ist installiert" in d.head.text()); self.assertEqual(got, [DATA]); d.go.click(); self.assertEqual(got[1:], ["neu"]); QTest.qWait(50)
                 self.release("v" + U.VERSION); d = UpdateDialog(w); until(lambda: "aktuell" in d.head.text()); self.assertTrue(d.go.isHidden()); d.close(); self.code = 404; d = UpdateDialog(w); until(lambda: "nicht geklappt" in d.head.text()); self.assertTrue(d.go.isHidden()); d.close(); self.code = 200
                 self.release("v99.2.0"); self.body = b"x"; d = UpdateDialog(w); until(lambda: d.go.isVisible()); d.go.click(); until(lambda: "nicht geklappt" in d.head.text()); self.body = DATA; d.go.click(); until(lambda: "ist installiert" in d.head.text()); d.close()
-                self.release("v99.3.0"); self.s.set("update_auto", True); self.s.set("update_last", 0); w.engine.offline = False; w.engine.look_for_update(); until(lambda: self.s.get("update_seen") == "99.3.0")
+                # Beim Start
+                show = lambda: [x for x in w.findChildren(UpdateDialog) if x.isVisible()]; QTest.qWait(50); self.assertEqual(show(), []); self.release("v99.3.0"); self.rel["body"] = "## 99.3.0\n\n### Neu\n\n- Drei\n\n## 99.2.0\n\n### Behoben\n\n- Zwei\n\n## 0.1.0\n\n- Uralt"; w.engine.offline = True; w.start_check(); until(lambda: not C._live); QTest.qWait(30); self.assertEqual(show(), [], "offline still"); w.engine.offline = False; w.start_check(); until(show); d = show()[0]
+                t = d.notes.toPlainText(); self.assertTrue("Drei" in t and "Zwei" in t and "Behoben" in t); self.assertNotIn("Uralt", t); self.assertEqual((d.go.text(), d.no.text(), d.quiet.isVisible()), ("Herunterladen", "Überspringen", True)); w.start_check(); until(lambda: not C._live); QTest.qWait(30); self.assertEqual(len(show()), 1, "nicht doppelt"); d.no.click(); QTest.qWait(50); w.start_check(); until(show); d = show()[0]; d.quiet.click(); d.no.click(); QTest.qWait(50); self.assertFalse(self.s.get("update_start")); w.start_check(); until(lambda: not C._live); QTest.qWait(30); self.assertEqual(show(), [], "abgeschaltet")
+                self.s.set("update_start", True); self.code = 500; w.start_check(); until(lambda: not C._live); QTest.qWait(30); self.assertEqual(show(), [], "Fehler still"); self.code = 200; from zugpost import ui_ribbon; p = ui_ribbon.paper(w, "Neuigkeiten", "NEUIGKEITEN.md"); from PySide6.QtWidgets import QTextBrowser; self.assertIn(U.VERSION, p.findChild(QTextBrowser).toPlainText()); p.close()
             self.assertEqual(err, [])
         finally:
             sys.excepthook = hook; w.quit()

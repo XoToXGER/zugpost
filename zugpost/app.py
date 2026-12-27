@@ -16,7 +16,7 @@ from .ui_settings import AccountDialog, RuleDialog, Settings
 
 class Engine(QObject):
     """Abgleich, Postausgang, Erinnerungen und Internetkalender."""
-    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int); hinted = Signal(list); updated = Signal(object); open_mails = staticmethod(lambda: ())
+    changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int); hinted = Signal(list); open_mails = staticmethod(lambda: ())
 
     def __init__(self, store):
         super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False); self.ai_run, self.ai_after, self.ai_state = False, 0, ""
@@ -189,7 +189,7 @@ class Engine(QObject):
         moved = extras.auto_archive(self.s)
         if moved:
             self.changed.emit(); self.progress.emit(f"{len(moved)} alte Nachricht(en) archiviert"); self.push_soon()
-        self.auto_backup(); self.ai(); self.sort_ready(); self.look_for_update()
+        self.auto_backup(); self.ai(); self.sort_ready()
         if time.time() > self.next_feeds:
             self.next_feeds = time.time() + 3600; self.feeds()
         if time.time() > self.next_ics:
@@ -224,10 +224,6 @@ class Engine(QObject):
         if n:
             self.changed.emit(); self.progress.emit(f"{n} Mail{'s' * (n != 1)} einsortiert"); self.push_soon()
 
-    def look_for_update(self):
-        if not self.s.get("update_auto", False) or self.offline or not update.packaged() or time.time() - self.s.get("update_last", 0) < 86400:
-            return
-        self.s.set("update_last", int(time.time())); self.bg(lambda _: update.check(), lambda u: u and u["version"] != self.s.get("update_seen") and self.updated.emit(u), lambda e: None)
 
     def auto_backup(self, force=False):
         """Sicherung nach Zeitplan; die ältesten Stände fallen weg."""
@@ -300,7 +296,7 @@ class Main(QMainWindow):
         self.addAction(action(self, "Neue Nachricht", None, self.new_thing, "Ctrl+N")); self.addAction(action(self, "Beenden", None, self.quit, "Ctrl+Shift+Q"))
         for k, f in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1), ("Ctrl+0", 0)):
             self.addAction(action(self, "Zoom", None, lambda f=f: self.mail.reader.view.set_zoom(self.mail.reader.view.zoom * f if f else 1), k))
-        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.hinted.connect(self.hinted); e.updated.connect(self.update_found); e.open_mails = lambda: {self.mail.reader.mid}; e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
+        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.hinted.connect(self.hinted); e.open_mails = lambda: {self.mail.reader.mid}; e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(app_icon(), self); tm = QMenu(self); tm.addAction("Öffnen", self.show_up); tm.addAction("Neue E-Mail", lambda: self.compose()); tm.addAction("Abrufen", self.sync_now); tm.addSeparator(); tm.addAction("Beenden", self.quit); self.tray.setContextMenu(tm); self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and self.show_up()); self.tray.messageClicked.connect(self.show_up); self.tray.show()
@@ -537,8 +533,25 @@ class Main(QMainWindow):
     def task_from_mail(self, mid):
         r, t = self.text_of(mid); self.tasks.edit(None, r["subject"], f"Von {r['sender_name'] or r['sender']}\n\n{t[:2000]}", mid)
 
+    def start_check(self):
+        """Nach dem Start still im Hintergrund nach einer neuen Version sehen"""
+        if not self.store.get("update_start", True) or self.engine.offline or not update.packaged():
+            return
+
+        def look(_):
+            try:
+                return update.check()
+            except update.Problem:  # ohne Internet nicht stören
+                return None
+        background(self.store, look, self.update_found)
+
     def update_found(self, u):
-        self.store.set("update_seen", u["version"]); self.say(f"Zugpost {u['version']} ist verfügbar: Hilfe > Auf Updates prüfen"); self.notify("Update verfügbar", f"Zugpost {u['version']} ist da. Zum Installieren: Hilfe > Auf Updates prüfen")
+        from .ui_update import UpdateDialog
+        if not u or self.quitting or not self.store.get("update_start", True) or self.findChild(UpdateDialog):
+            return
+        if not self.isVisible() or QApplication.activeModalWidget():  # erst fertig antworten lassen
+            QTimer.singleShot(3000, lambda: self.update_found(u)); return
+        UpdateDialog(self, u)
 
     def check_updates(self):
         from .ui_update import UpdateDialog
@@ -846,6 +859,7 @@ def main():
             if not s.one("SELECT 1 FROM accounts WHERE kind='imap'"):
                 w.add_account()
         a.probe or QTimer.singleShot(300, welcome)
+        a.probe or QTimer.singleShot(4000, w.start_check)
     else:
         w.engine.offline = True
     if a.probe:
