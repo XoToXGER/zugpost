@@ -84,6 +84,8 @@ def ai_ready(store, aid):
 
 
 def shareable(store, mid):
+    if ki.refused(store, mid):
+        return False
     h = mu.parse(store.raw(mid))
     return h.get_content_type() not in ("multipart/encrypted", "application/pkcs7-mime", "application/x-pkcs7-mime") and not (store.get("ai_skip_private", True) and mu.hdr(h, "Sensitivity").strip().lower() in ("personal", "private", "company-confidential"))
 
@@ -91,6 +93,8 @@ def shareable(store, mid):
 def samples(store, ids, n=4):
     """Betreffzeilen als Beispiel; Verschlüsseltes und Vertrauliches nie"""
     out = []
+    if any(ki.refused(store, i) for i in ids[:20]):
+        return out
     for i in ids[:20]:
         if len(out) >= n:
             break

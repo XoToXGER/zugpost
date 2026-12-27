@@ -62,6 +62,63 @@ def parts(c):
     return re.split(r"\n-- ?\n", own)[0], old.strip()
 
 
+# --- Widerspruch: „keine KI gewünscht“ ---------------------------------------
+NOTICE = "Ihre E-Mails an diese Adresse werden beim Empfänger automatisch durch ein KI-Modell vorverarbeitet. Wenn Sie das nicht wünschen, schreiben Sie bitte „keine KI gewünscht“ in den Text. Ihre Nachricht wird dann nicht durch die KI verarbeitet."
+WISH = re.compile(r"(?i)(?<!\w)(?:keine?\s+(?:ki|k\.?\s?i\.?|ai|künstliche\s+intelligenz)[\s-]*(?:verarbeitung|nutzung|modelle?)?\s*(?:gewünscht|gewuenscht|erwünscht|erwuenscht|erlaubt|gestattet|verwenden|benutzen|nutzen)|ki[\s-]*(?:verarbeitung|nutzung)?\s+(?:ist\s+)?nicht\s+(?:gewünscht|gewuenscht|erwünscht|erwuenscht|erlaubt|gestattet)|no\s+ai\s+(?:please|processing))")
+HOWTO = re.compile(r"(?i)(?:erwähnen|schreiben|antworten|vermerken)\s+Sie|schreibe?\s+(?:einfach|bitte|mir)|(?:please|just)\s+(?:write|mention|reply)")
+
+
+def wishes_none(text, own=()):
+    """Hat jemand selbst geschrieben, dass er keine KI möchte? Sätze, die das nur erklären, zählen nicht, ebenso wenig der Text eigener Signaturen (own)."""
+    hit = lambda t: any(not HOWTO.search(t[max(0, m.start() - 90):m.start()]) for m in WISH.finditer(t))
+    if not hit(text):
+        return False
+    flat = lambda t: " ".join(re.findall(r"\w+", t.lower())); t = flat(text)
+    for o in own:  # auch ohne Zitatzeichen zurückgeschickt
+        for l in o.splitlines():
+            t = t.replace(flat(l), " ") if WISH.search(l) else t
+    return hit(t)
+
+
+def own_texts(store):
+    return [NOTICE, store.get("ai_notice", "")] + [r[0] or "" for r in store.all("SELECT signature FROM accounts")] + [str(v) for v in store.get("signatures", {}).values()]
+
+
+def notice(store, aid, sig=""):
+    """Hinweis für die Signatur: nur bei eingeschalteter KI, nur für geprüfte Konten und nicht doppelt"""
+    if not store.get("ai_on", False) or not store.get("ai_sign", True) or not allowed(store, aid) or WISH.search(re.sub(r"\s+", " ", mu.html_to_text(sig) if "<" in sig else sig)):
+        return ""
+    return store.get("ai_notice", "") or NOTICE
+
+
+def with_notice(store, aid, sig):
+    """Signatur aus dem Schreibfenster um den Hinweis ergänzen; „\\0“ kennzeichnet gestaltete Signaturen"""
+    import html
+    n = notice(store, aid, sig)
+    if not n:
+        return sig
+    p = f'<p style="margin-top:8px;margin-bottom:0px;font-family:sans-serif;font-size:9pt;color:#66727a">{html.escape(n)}</p>'  # eine gemeinsame Tabelle, damit die Signatur beim Wechseln als Ganzes erkannt wird
+    return f'\0<table border="0" cellspacing="0" cellpadding="0" bgcolor="#ffffff"><tr><td bgcolor="#ffffff">{sig[1:]}{p}</td></tr></table>' if sig.startswith("\0") else (sig + "\n\n" + n).strip()
+
+
+def refused(store, mid):
+    """Absender, der keine KI möchte. Geprüft wird nur hier im Programm; wer es einmal schreibt, bleibt auch künftig außen vor."""
+    m = store.one("SELECT sender,subject FROM messages WHERE id=?", mid)
+    if not m:
+        return False
+    known = store.get("ai_optout", [])
+    if m["sender"] and m["sender"] in known:
+        return True
+    if wishes_none((m["subject"] or "") + "\n" + parts(mu.Content(mu.parse(store.raw(mid))))[0], own_texts(store)):
+        m["sender"] and store.set("ai_optout", sorted({*known, m["sender"]})); return True
+    return False
+
+
+def wrote_to(store, addr):
+    """Hast du dieser Adresse schon einmal geschrieben? Dann kennt sie deinen Hinweis in der Signatur."""
+    return bool(addr) and bool(store.one("SELECT 1 FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='sent' AND instr(lower(m.rcpt),?)>0", addr.lower()))
+
+
 def meant(store, mid, force=False):
     """(Art, Inhalt) oder (None, Grund). Art: direkt | name | cc"""
     m = store.one("SELECT m.*,f.role,f.account_id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=? AND m.deleted=0", mid); acc = m and store.account_of(mid)
@@ -74,7 +131,14 @@ def meant(store, mid, force=False):
         return None, "Vom Absender als privat oder vertraulich gekennzeichnet."
     if m["role"] in ("sent", "drafts") or m["sender"] in mine:
         return None, "Diese Nachricht ist von dir."
+    if refused(store, mid):
+        return None, "Dieser Absender wünscht keine KI."
+    if not force and store.get("ai_known", False) and not wrote_to(store, m["sender"]):
+        return None, "Diesem Absender hast du noch nicht geschrieben."
     to, cc = ({a.lower() for _, a in mu.split_addresses(mu.hdr(h, n)) if a} for n in ("To", "Cc")); ns = names(store, acc); own, old = parts(c)
+    no = store.get("ai_optout", []); all_ = c.body_text().lower() if no else ""
+    if any(a in all_ for a in no) or no and any(r[0] in no for r in store.all("SELECT DISTINCT sender FROM messages WHERE thread=?", m["thread"])):  # auch zitierte Nachrichten solcher Absender bleiben hier
+        old = ""
     text = (m["subject"] or "") + "\n" + own; kind = "direkt" if to & mine and not to - mine else None
     if not kind and called(text, ns):
         kind = "name" if to & mine else "cc"

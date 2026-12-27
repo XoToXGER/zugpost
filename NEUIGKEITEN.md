@@ -1,3 +1,22 @@
+## 0.17.0 (27.12.2026)
+
+### Neu
+
+- „Keine KI gewünscht“: Schreibt das jemand in seine Mail, geht nichts von ihm an die KI, auch künftig nicht. Geprüft wird nur auf deinem Gerät, zitierte Signaturen zählen nicht.
+- Bei eingeschaltetem KI-Assistenten steht unter deinen Mails automatisch ein Hinweis für Empfänger. Text und Häkchen: Einstellungen > KI-Assistent.
+- KI auf Wunsch nur bei Absendern, denen du schon geschrieben hast.
+- Android: Updates in der App, mit geprüfter Signatur.
+- Android: Über Google anmelden, ohne App-Passwort.
+- Android: KI-Assistent mit Aufgabenvorschlägen und Sortier-Assistent.
+- Android: „Beitreten“ für Teams, Zoom, Google Meet und Webex, dazu die Warnung vor irreführenden Links.
+- Die Android-App trägt jetzt dieselbe Versionsnummer wie das PC-Programm.
+
+### Behoben
+
+- Android: Offene Aufgaben zeigten eine Null im Kreis.
+- Android: Alle Sicherheitskorrekturen aus 0.16 gelten jetzt auch in der App.
+- Android: Mails mit S/MIME wurden als PGP bezeichnet.
+
 ## 0.16.0 (27.12.2026)
 
 ### Neu

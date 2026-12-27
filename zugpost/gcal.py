@@ -238,7 +238,7 @@ def access(acc, fresh=False):
 
 class Login:
     """Anmeldung im Browser mit PKCE und lokaler Rückleitung."""
-    def __init__(self, client_id, client_secret, hint="", mail=False):
+    def __init__(self, client_id, client_secret, hint="", mail=False, cal=True):
         from http.server import BaseHTTPRequestHandler, HTTPServer
         self.id, self.secret, self.state, self.verifier, self.result, self.cancelled, self.mail = client_id, client_secret, secrets.token_urlsafe(24), secrets.token_urlsafe(64), None, False, mail; me = self
 
@@ -254,7 +254,7 @@ class Login:
                 pass
         self.srv = HTTPServer(("127.0.0.1", 0), H); self.srv.timeout = 1; self.redirect = f"http://127.0.0.1:{self.srv.server_port}"
         ch = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip("=")
-        self.url = AUTH + "?" + urllib.parse.urlencode({"client_id": client_id, "redirect_uri": self.redirect, "response_type": "code", "scope": " ".join(SCOPES + [MAIL] * mail), "code_challenge": ch, "code_challenge_method": "S256", "state": self.state, "access_type": "offline", "prompt": "consent", **({"login_hint": hint} if hint else {})})
+        self.url = AUTH + "?" + urllib.parse.urlencode({"client_id": client_id, "redirect_uri": self.redirect, "response_type": "code", "scope": " ".join(SCOPES * cal + [MAIL] * mail), "code_challenge": ch, "code_challenge_method": "S256", "state": self.state, "access_type": "offline", "prompt": "consent", **({"login_hint": hint} if hint else {})})
 
     def wait(self, seconds=600):
         end = time.time() + seconds

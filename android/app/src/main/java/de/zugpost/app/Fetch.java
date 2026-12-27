@@ -31,7 +31,7 @@ public class Fetch extends JobService {
             getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(net);
         }
         @Override public int onStartCommand(Intent i, int f, int id) {
-            Notification n = new Notification.Builder(this, "dienst").setSmallIcon(R.drawable.ic_note).setColor(0xff2f6f8f).setContentTitle("Zugpost wartet auf neue Mails").setOngoing(true).setShowWhen(false).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
+            Notification n = new Notification.Builder(this, "dienst").setSmallIcon(R.drawable.ic_note).setColor(0xff2f6f8f).setContentTitle(i != null && i.getBooleanExtra("login", false) ? "Zugpost wartet auf deine Anmeldung" : "Zugpost wartet auf neue Mails").setOngoing(true).setShowWhen(false).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
             if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE); else startForeground(1, n);
             Core k = Core.get(this); k.run(() -> k.api().callAttr("live")); return START_STICKY;
         }

@@ -1,0 +1,113 @@
+"""Updates, Google-Anmeldung, KI und Sortieren in der App: python android/tests/test_assist.py [Browser] [Bilderordner]"""
+import base64, hashlib, http.server, json, os, re, sys, tempfile, threading, time, urllib.parse, urllib.request
+from pathlib import Path
+HERE = Path(__file__).resolve().parent; os.environ["ZUGPOST_ANDROID"] = "1"; sys.path[:0] = [str(HERE), str(HERE.parent.parent), str(HERE.parent.parent / "tests")]
+import types
+import dev
+K = sys.modules["keyring"]
+
+
+class Gcm:  # nur die Schnittstelle, Sicherungen prüft der andere Test
+    pass
+
+
+K.Gcm = Gcm
+from playwright.sync_api import sync_playwright
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from zugpost import gcal, ki, mailutil as mu, net, update as U
+from fake_mail import Box, Server
+from zpdroid import api
+PORT = 8791; B = dev.Bridge(); api.start(B, tempfile.mkdtemp()); s = lambda: api.A.s; SHOT = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+V = Server("ordner"); ME = "kim@firma.example"; V.boxes[ME] = Box("INBOX", "Sent", "Drafts", "Trash", "Junk", "Archive", "Rechnungen"); V.sendas = True
+APK = os.urandom(400_000); KEY = Ed25519PrivateKey.generate(); U.KEY = base64.b64encode(KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode(); seen = []
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    """GitHub, Ollama und Google in einem"""
+    ver = apk = "99.1.0"; bad = False; prompts = []
+
+    def log_message(self, *a): pass
+
+    def out(self, b, c=200):
+        b = b if isinstance(b, bytes) else json.dumps(b).encode(); self.send_response(c); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        u = f"http://127.0.0.1:{self.server.server_port}"; n = f"Zugpost-{H.apk}-Android.apk"
+        if self.path == "/latest":
+            return self.out({"tag_name": "v" + H.ver, "body": f"## {H.ver}\n\n### Neu\n\n- Updates in der App\n\n## 0.0.1\n\n- Uralt", "assets": [{"name": n, "size": len(APK), "browser_download_url": u + "/d/" + n}, {"name": "Zugpost" + U.SIGN, "browser_download_url": u + "/d/s" + U.SIGN}]})
+        if self.path.endswith(U.SIGN):
+            t = json.dumps(dict(version=H.ver, dateien={n: dict(sha256=hashlib.sha256(APK).hexdigest(), groesse=len(APK))})); return self.out(dict(inhalt=t + (" " if H.bad else ""), signatur=base64.b64encode(KEY.sign(U.MARK + t.encode())).decode()))
+        if self.path == "/api/tags":
+            return self.out({"models": [{"name": "gross:12b"}]})
+        self.out(APK)
+
+    def do_POST(self):
+        b = self.rfile.read(int(self.headers["content-length"]))
+        if self.path == "/token":
+            f = dict(urllib.parse.parse_qsl(b.decode())); seen.append(f); return self.out(dict(access_token=f"tok:{ME}", refresh_token="R1", expires_in=3600, scope=gcal.MAIL))
+        j = json.loads(b); H.prompts.append(j); p = j["messages"][1]["content"]
+        if "gruppen" in j["format"]["properties"]:
+            r = dict(gruppen=[dict(nr=int(m[1]), ordner="Newsletter" if "news" in m[2] else "") for m in re.finditer(r"(?m)^(\d+)\. (.*)$", p)])
+        else:
+            r = dict(gemeint=True, aufgabe="bitte" in p.lower(), titel="Angebot prüfen", frist="", wichtigkeit="hoch", grund="Lena bittet dich um eine Rückmeldung.")
+        self.out({"message": {"content": json.dumps(r)}})
+
+
+F = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); F.daemon_threads = True; threading.Thread(target=F.serve_forever, daemon=True).start(); BASE = f"http://127.0.0.1:{F.server_port}"; U.API, U.FILES, gcal.TOKEN = BASE + "/latest", BASE + "/d/", BASE + "/token"
+net.PRESETS["firma.example"] = ("127.0.0.1", V.ports[0], "none", "127.0.0.1", V.ports[1], "none"); put = lambda subj, text, frm, fl="", **k: V.boxes[ME].add("INBOX", mu.build(frm, [("Kim", ME)], [], [], subj, text, **k).as_bytes(), fl)
+threading.Thread(target=dev.serve, args=(PORT, B), daemon=True).start(); time.sleep(.5); api.A.m.emit("busy", False); done = 0
+
+
+def until(f, n=12):
+    e = time.time() + n
+    while time.time() < e:
+        try:
+            r = f()
+            if r: return r
+        except Exception: pass
+        time.sleep(.1)
+    raise AssertionError("Zeit abgelaufen: Zeile " + str(sys._getframe(1).f_lineno))
+
+
+def ok(x, t):
+    global done
+    assert x, t
+    done += 1
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else None, args=["--no-sandbox"]); errs = []; c = b.new_context(viewport=dict(width=412, height=860), device_scale_factor=2, has_touch=True, is_mobile=True, locale="de-DE", timezone_id="Europe/Berlin"); x = c.new_page(); x.set_default_timeout(8000); x.on("pageerror", lambda e: errs.append(str(e))); x.goto(f"http://127.0.0.1:{PORT}/")
+    T = lambda t, **k: x.get_by_text(t, **k).first; R = lambda r, n, **k: x.get_by_role(r, name=n, **k).first; home = lambda: x.evaluate("while(stack.length)stack[stack.length-1].close();module(0)"); shot = lambda n: SHOT and (time.sleep(.3), x.screenshot(path=str(SHOT / f"app17-{n}.png")))
+    # Google: Zugangsdatei wählen, im Browser anmelden, Konto prüfen
+    R("button", "Konto einrichten").click(); R("menuitem", re.compile("E-Mail-Konto")).click(); g = "Settings.accForm.g"; until(lambda: x.evaluate(f"!!{g}")); real = api.F["discover"]; api.F["discover"] = lambda email: dict(kind="google", imap_host="127.0.0.1", imap_port=V.ports[0], imap_sec="none", smtp_host="127.0.0.1", smtp_port=V.ports[1], smtp_sec="none", domain="x")
+    x.evaluate("""()=>{const f=Settings.accForm;for(const q of [f.isec,f.ssec])q.append(new Option('none','none'))}"""); x.locator("input[type=email]").fill(ME); x.locator("input[type=email]").blur(); T("Stattdessen über Google anmelden").click(); T("Dafür brauchst du einmalig").wait_for(); ok(R("button", re.compile("Prüfen")).is_disabled(), "ohne Anmeldung kein Speichern"); shot("google")
+    f = api.stash("client.json", "application/json", json.dumps({"installed": {"client_id": "id1", "client_secret": "geheim1"}}).encode()); x.evaluate("f=>{window.devFiles=[f]}", f); R("button", "Zugangsdatei wählen").click(); R("button", "Über Google anmelden").wait_for(); ok(not os.path.exists(f["path"]), "Zugangsdatei wieder gelöscht")
+    R("button", "Über Google anmelden").click(); url = until(lambda: x.evaluate("(sysLog.filter(l=>l[0]=='url'&&/accounts.google/.test(l[1].url)).pop()||[0,{}])[1].url")); q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query)); ok(q["scope"] == gcal.MAIL and q["login_hint"] == ME, "nur Zugriff auf Gmail"); ok(x.evaluate("sysLog.some(l=>l[0]=='hold'&&l[1].on)"), "Dienst hält die Anmeldung wach")
+    try: urllib.request.urlopen(q["redirect_uri"] + "/?state=falsch&code=1")
+    except urllib.error.HTTPError as e: ok(e.code == 400, "falscher Zustand abgelehnt")
+    ok(not api.A.g["token"], "noch nicht angemeldet"); [put(f"Ausgabe {i}", "Neues", ("Garten News", "news@garten.example"), fl="\\Seen") for i in range(6)]; put("Rechnung 1", "x", ("Strom", "rechnung@strom.example")); urllib.request.urlopen(q["redirect_uri"] + f"/?state={q['state']}&code=C1").read()
+    a = until(lambda: s().one("SELECT * FROM accounts WHERE auth='google'")); ok(seen[0]["code"] == "C1" and seen[0]["code_verifier"], "PKCE"); ok(json.loads(net.secret_get(f"oauth-{a['id']}"))["refresh_token"] == "R1", "Anmeldung gespeichert"); ok(x.evaluate("sysLog.some(l=>l[0]=='hold'&&!l[1].on)"), "Dienst wieder normal"); api.F["discover"] = real; until(lambda: s().one("SELECT COUNT(*) FROM messages")[0] == 7); home()
+    # KI: eigener Server, Test, Vorschlag, anlegen, zurücknehmen
+    x.evaluate("void Settings.ai()"); R("combobox", re.compile("")).wait_for(); x.locator(".page select").nth(1).select_option("local"); until(lambda: x.get_by_placeholder(re.compile("11434")).count()); i = x.get_by_placeholder(re.compile("11434")); i.fill("http://ki.example.com:11434"); i.blur(); T("Ohne https").wait_for(); R("button", "OK").click(); i.fill(BASE); i.blur(); until(lambda: s().get("ai_url") == BASE); R("button", "Modell wählen").click(); T("gross:12b").click(); until(lambda: s().get("ai_local") == "gross:12b")
+    until(lambda: x.locator(".sw1 input").count() > 2); x.locator(".sw1 input").nth(1).check(); x.locator(".sw1 input").nth(0).check(); until(lambda: s().get("ai_on") and s().get("ai_accounts") == [a["id"]]); R("button", "Speichern und testen").click(); T("Funktioniert. Die Testmail ergab").wait_for(); done += 1; x.locator(".page .body").evaluate("e=>e.scrollTop=0"); shot("ki"); home()
+    put("Angebot", "Hallo Kim,\n\nkannst du bitte das Angebot prüfen?\n\nLena", ("Lena Voss", "lena@voss.example")); put("Info", "Nur zur Kenntnis, Kim.", ("Bo", "bo@x.example")); api.A.m.sync(); until(lambda: s().one("SELECT 1 FROM hints WHERE status='open'")); ok(s().one("SELECT COUNT(*) FROM hints WHERE status='open'")[0] == 1, "nur die Bitte"); api.A.m.emit("changed"); time.sleep(.6)
+    T("Angebot").click(); T("Lena bittet dich").wait_for(); shot("vorschlag"); R("button", "Aufgabe anlegen").click(); T("Aufgabe angelegt: Angebot prüfen").wait_for(); ok(s().one("SELECT title,priority FROM tasks")["priority"] == 1, "Aufgabe"); R("button", "Rückgängig").last.click(); until(lambda: not s().one("SELECT 1 FROM tasks")); done += 1; home()
+    s().run("UPDATE hints SET status='open' WHERE msg_id=(SELECT id FROM messages WHERE subject='Angebot')"); x.evaluate("module(3)"); T("Vorschläge der KI (1)").wait_for(); shot("aufgaben"); R("button", "Bearbeiten").click(); x.locator(".page input").first.fill("Angebot Zaun prüfen"); R("button", "Speichern").click(); until(lambda: s().one("SELECT 1 FROM tasks WHERE title='Angebot Zaun prüfen'") and s().one("SELECT 1 FROM hints WHERE status='done'")); until(lambda: x.locator(".aibox").count() == 0); done += 1
+    # Hinweis unter eigenen Mails, Widerspruch
+    x.evaluate("void Compose.open({to:'bo@x.example'})"); until(lambda: "KI-Modell" in x.locator("#ed").inner_text()); done += 1; shot("hinweis"); home(); x.get_by_role("button", name="Verwerfen").count() and R("button", "Verwerfen").click(); n = len(H.prompts); put("Lieber nicht", "Kannst du bitte antworten? Keine KI gewünscht.", ("Ute", "ute@x.example")); api.A.m.sync(); until(lambda: s().get("ai_optout") == ["ute@x.example"]); ok(len(H.prompts) == n, "nichts an die KI"); r = json.loads(api.call("ai_set", json.dumps(dict(key="ai_notice", value="Hier hilft eine KI.")))); ok(not r["ok"], "Hinweis braucht den Satz")
+    # Ist die eigene KI nicht erreichbar, wartet die Mail
+    s().set("ai_url", "http://127.0.0.1:9"); put("Noch was", "Kim, bitte bis morgen.", ("Lena Voss", "lena@voss.example")); api.A.m.sync(); until(lambda: api.A.m.ai_state); ok(s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "wait", "wartet"); api.F["ai_set"]("ai_url", BASE); until(lambda: s().one("SELECT status FROM hints ORDER BY id DESC")[0] == "open"); done += 1
+    # Sortieren: Vorschlag, anlegen, rückgängig, neue Mail
+    s().run("UPDATE messages SET seen=1"); home(); x.evaluate("Sorter.open()"); R("button", "Vorschläge machen").click(); T("wird neu angelegt").wait_for(); shot("sortieren"); ok("Newsletter" not in V.boxes[ME].f, "vorher nichts angelegt"); ok(not any("Neues" in json.dumps(q) for q in H.prompts if "gruppen" in json.dumps(q["format"])), "KI sieht beim Sortieren keinen Text"); T("Newsletter").click(); T("Garten News").wait_for(); x.locator(".card.p select").select_option("auto"); R("button", "6 Mails einsortieren").click(); T("6 Mails einsortiert.").wait_for(); until(lambda: len(V.boxes[ME].f.get("Newsletter", {})) == 6); done += 1
+    R("button", "Rückgängig").click(); T("6 Mails zurückgelegt").wait_for(); until(lambda: len(V.boxes[ME].f["Newsletter"]) == 0); done += 1; home()
+    fid = s().one("SELECT id FROM folders WHERE name='Rechnungen'")[0]; i = s().one("SELECT id FROM messages WHERE subject='Rechnung 1'")[0]; api.F["act"]("move", [i], fid); ok(s().one("SELECT folder_id FROM sortmap WHERE sender='rechnung@strom.example'")[0] == fid, "gelernt"); s().set("sort_on", True); put("Rechnung 2", "x", ("Strom", "rechnung@strom.example")); api.A.m.sync(); T("Rechnung 2").click(); T("In „Rechnungen“ einsortieren?").wait_for(); R("button", "Immer „Rechnungen“").click(); until(lambda: len(V.boxes[ME].f["Rechnungen"]) == 2); done += 1; x.evaluate("void Settings.sorting()"); T("rechnung@strom.example").wait_for(state="attached"); shot("sortier-einstellungen"); home()
+    # Besprechung beitreten, Link-Warnung
+    ics = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:z1\nSUMMARY:Planung\nLOCATION:https://us02web.zoom.us/j/1?pwd=a\nORGANIZER:mailto:lena@voss.example\nDTSTART:20270112T090000Z\nDTEND:20270112T100000Z\nEND:VEVENT\nEND:VCALENDAR"; put("Einladung Zoom", "x", ("Lena Voss", "lena@voss.example"), calendar=(ics, "REQUEST")); put("Falle", "x", ("Bank", "b@boese.example"), html_body="<a href='https://boese.example/x'>www.bank.example</a>"); api.A.m.sync(); T("Einladung Zoom").click(); R("button", "Zoom-Besprechung beitreten").click(); until(lambda: x.evaluate("sysLog.some(l=>l[0]=='url'&&l[1].url=='https://us02web.zoom.us/j/1?pwd=a')")); done += 1; home()
+    T("Falle").click(); x.frame_locator("iframe").locator("a").click(); T("Vorsicht bei diesem Link").wait_for(); ok("boese.example" in x.locator(".dlg").inner_text(), "Ziel genannt"); shot("link"); R("button", "Abbrechen").click(); home()
+    # Updates
+    x.reload(); T("Version 99.1.0 ist da").wait_for(timeout=15000); ok(T("Updates in der App").count() and not x.get_by_text("Uralt").count(), "nur neue Abschnitte"); shot("update"); R("button", "Überspringen").click(); s().set("update_seen", 0); x.evaluate("void Update.start()"); T("Version 99.1.0 ist da").wait_for(); x.evaluate("window.R0=raw;devSys=(o=>async(f,a)=>{sysLog.push([f,a]);if(f=='install'){window.nn=(window.nn||0)+1;return nn==1?'ask':true}return o(f,a)})(devSys)"); R("button", "Herunterladen").click(); T("Installation erlauben").wait_for(); R("button", "Weiter").click(); until(lambda: x.evaluate("sysLog.filter(l=>l[0]=='install').length") == 2); f = x.evaluate("sysLog.filter(l=>l[0]=='install').pop()[1].path"); ok(Path(f).read_bytes() == APK and os.path.realpath(f).startswith(os.path.realpath(api.A.cache)), "geladene Datei stimmt"); home()
+    H.bad = True; r = json.loads(api.call("update_check")); ok(not r["ok"] and "Signatur" in r["error"], "falsche Signatur"); H.bad = False; H.apk = U.VERSION; ok(json.loads(api.call("update_check"))["data"]["version"] == "", "keine neuere App trotz neuerer PC-Version"); H.apk = "99.1.0"; x.evaluate("void setting('update_start',false)"); time.sleep(.3); s().set("update_seen", 0); ok(api.F["update_check"](True) is None, "abgeschaltet")
+    # Tablet dunkel
+    c2 = b.new_context(viewport=dict(width=1280, height=800), color_scheme="dark", locale="de-DE", timezone_id="Europe/Berlin"); x = c2.new_page(); x.on("pageerror", lambda e: errs.append(str(e))); x.goto(f"http://127.0.0.1:{PORT}/"); x.locator(".mr", has_text="Noch was").click(); T("Lena bittet dich").wait_for(); shot("tablet"); x.evaluate("module(3)"); T("Vorschläge der KI").wait_for(); shot("tablet-aufgaben"); b.close(); ok(not errs, errs)
+V.stop(); print("OK", done, "Prüfungen")

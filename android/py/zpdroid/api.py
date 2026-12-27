@@ -1,14 +1,14 @@
 """Alles, was die Oberfläche aufrufen kann. Jede Funktion bekommt ein dict und liefert JSON-taugliche Daten."""
 import base64, html as H, json, os, re, shutil, tempfile, threading, time, uuid
 from datetime import date, datetime, timedelta
-from zugpost import VERSION, crypt, extras, ical, mailutil as mu, net, rules, sigcore as G
+from zugpost import VERSION, crypt, extras, gcal, ical, mailutil as mu, net, rules, sigcore as G, smime, sorter
 from zugpost.store import Store, check_backup, restore_backup
 from .events import Ask, Cal
 from .motor import Motor
 
 F = {}
 STEPS = [dict(name="Erledigt", acts=[dict(do="read"), dict(do="done"), dict(do="archive")]), dict(name="Antworten und löschen", acts=[dict(do="reply"), dict(do="delete")]), dict(name="Team-E-Mail", acts=[dict(do="mail", value="")])]
-DEFAULTS = dict(theme="system", font=0, threads=True, groups=True, density=1, preview=2, swipe_left="trash", swipe_right="archive", after="list", undo_seconds=10, check_att=True, confirm_subject=True, quote_reply="indent", quote_forward="include", remote_images=False, receipt_policy="ask", fetch="push", notify=True, notify_hide=False, remind=True, task_remind=True, task_hour=9, holidays="", birthdays=True, device_calendar=True, device_contacts=True, default_reminder=15, cal_view="", week_no=True, cal_start=7, auto_invites="", keep_declined=False, mark_read=True, autoarchive=0, offline=False, search_trash=False, ribbon=True, layout="auto", invite_delete=False, accent="", ms_client="")
+DEFAULTS = dict(theme="system", font=0, threads=True, groups=True, density=1, preview=2, swipe_left="trash", swipe_right="archive", after="list", undo_seconds=10, check_att=True, confirm_subject=True, quote_reply="indent", quote_forward="include", remote_images=False, receipt_policy="ask", fetch="push", notify=True, notify_hide=False, remind=True, task_remind=True, task_hour=9, holidays="", birthdays=True, device_calendar=True, device_contacts=True, default_reminder=15, cal_view="", week_no=True, cal_start=7, auto_invites="", keep_declined=False, mark_read=True, autoarchive=0, offline=False, search_trash=False, ribbon=True, layout="auto", invite_delete=False, accent="", ms_client="", update_start=True, ai_on=False, sort_on=False, sort_unread=False, ai_notify=False, ai_auto=False)
 FREE = set(DEFAULTS) | {"device_hidden", "phone_calendar", "quiet_accounts", "blocked", "image_senders", "folded", "quicksteps", "asked_backup", "autoreply", "last_key"}
 
 
@@ -18,7 +18,7 @@ def api(fn):
 
 class App:
     def __init__(self):
-        self.s = self.m = self.b = None; self.undo = []; self.cache = ""; self.ms = None
+        self.s = self.m = self.b = None; self.undo = []; self.cache = ""; self.ms = self.g = self.update = None; self.open = 0
 
 
 A = App()
@@ -27,7 +27,7 @@ A = App()
 def start(bridge, cache):
     """Einmal beim Start des Prozesses; bridge ist die Java-Seite."""
     import zugpost.net as n
-    A.b, A.cache = bridge, cache; os.makedirs(cache, exist_ok=True); A.s = Store(); A.m = Motor(A.s, bridge)
+    A.b, A.cache = bridge, cache; os.makedirs(cache, exist_ok=True); A.s = Store(); A.m = Motor(A.s, bridge); A.m.reading = lambda: A.open
     for k in ("auto_backup",):
         A.s.get(k) is None and A.s.set(k, 0)
 
@@ -37,6 +37,8 @@ def call(name, args="{}"):
     try:
         r = dict(ok=True, data=F[name](**json.loads(args or "{}")))
     except Ask as e:
+        r = dict(ok=False, error=str(e), ask=True)
+    except (gcal.GAuthError, gcal.GError) as e:
         r = dict(ok=False, error=str(e), ask=True)
     except KeyError as e:
         r = dict(ok=False, error=f"Unbekannt: {e}")
@@ -87,7 +89,7 @@ J = lambda rows: [dict(r) for r in rows]
 # --- Überblick ---------------------------------------------------------------
 @api
 def boot():
-    s = A.s; return dict(version=VERSION, settings=dict({k: get(k) for k in FREE}, ms_client=ms_client()), accounts=accounts(), folders=folders(), categories=J(s.all("SELECT * FROM categories")), quicksteps=s.get("quicksteps", STEPS), labels=dict(rules=dict(fields=rules.FIELDS, ops=rules.OPS, actions=rules.ACTIONS), states=extras.STATES, sig=dict(styles=G.STYLES, fonts=G.FONTS, fields=G.FIELDS)), crypt=bool(s.get("backup_crypt")))
+    s = A.s; return dict(version=VERSION, settings=dict({k: get(k) for k in FREE}, ms_client=ms_client()), accounts=accounts(), folders=folders(), hints=hint_count(), categories=J(s.all("SELECT * FROM categories")), quicksteps=s.get("quicksteps", STEPS), labels=dict(rules=dict(fields=rules.FIELDS, ops=rules.OPS, actions=rules.ACTIONS), states=extras.STATES, sig=dict(styles=G.STYLES, fonts=G.FONTS, fields=G.FIELDS)), crypt=bool(s.get("backup_crypt")))
 
 
 def accounts():
@@ -226,10 +228,12 @@ def message(id, images=False, read=True):
         bar(f"Antworten gehen an eine andere Adresse: {rep[0][1]}")
     if r["sender_name"] and re.search(r"\S+@\S+\.\w+", r["sender_name"]) and r["sender"] not in r["sender_name"].lower():
         bar(f"Vorsicht: Der angezeigte Name enthält eine andere Adresse. Tatsächlicher Absender: {r['sender']}", "bad")
-    if c.encrypted:
-        bar("Diese Nachricht ist mit PGP verschlüsselt. Öffnen kannst du sie nur mit Zugpost am PC.")
-    elif c.signed:
-        bar("Diese Nachricht ist mit PGP signiert. Prüfen kannst du das nur mit Zugpost am PC.")
+    A.open = id; sm = smime.kind(m)
+    if c.encrypted or sm == "encrypted":
+        bar(f"Diese Nachricht ist mit {'S/MIME' if sm else 'PGP'} verschlüsselt. Öffnen kannst du sie nur mit Zugpost am PC.")
+    elif c.signed or sm:
+        bar(f"Diese Nachricht ist mit {'S/MIME' if sm else 'PGP'} signiert. Prüfen kannst du das nur mit Zugpost am PC.")
+    bars += assist.bars(id)
     allow = images or r["sender"] in s.get("image_senders", []) or get("remote_images"); h, ext = mu.render_html(c, allow)
     if ext and not allow:
         bar("Externe Bilder sind blockiert, damit Absender nicht sehen, ob du gelesen hast.", "", [["Bilder laden", "images"], ["Immer für diesen Absender", "images_always"]])
@@ -309,13 +313,18 @@ def by_account(ids, role):
     return g
 
 
-def shift(ids, fid):
+def hint_count():
+    from zugpost import ki
+    return dict(tasks=len(ki.pending(A.s)), sort=len(sorter.pending(A.s)))
+
+
+def shift(ids, fid, learn=False):
     """Verschieben und fürs Rückgängigmachen merken; über Konten hinweg geht das nicht zurück."""
     s = A.s; dst = s.one("SELECT account_id FROM folders WHERE id=?", fid); keep = []
     for i in ids:
         m = s.one("SELECT m.folder_id,f.account_id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=? AND m.deleted=0", i)
         if m and m[0] != fid:
-            m[1] == dst[0] and keep.append((i, m[0])); s.move(i, fid)
+            m[1] == dst[0] and keep.append((i, m[0])); s.move(i, fid); learn and sorter.learn(s, i, m[0], fid)
     if keep:
         A.undo = A.undo[-19:] + [keep]
     return len(keep)
@@ -342,7 +351,7 @@ def act(what, ids, arg=None):
         for i in ids:
             s.run("UPDATE messages SET muted=? WHERE thread=(SELECT thread FROM messages WHERE id=?)", int(what == "mute"), i)
     elif what == "move":
-        r = dict(undo=shift(ids, int(arg)), n=len(ids))
+        r = dict(undo=shift(ids, int(arg), True), n=len(ids))
     elif what == "copy":
         [s.copy(i, int(arg)) for i in ids]
     elif what in ("archive", "junk", "inbox"):
@@ -517,6 +526,16 @@ def finish(o):
 
 @api
 def signature_for(account, reply=False, name=None):
+    """Signatur, bei eingeschalteter KI mit dem Hinweis für Empfänger"""
+    from zugpost import ki
+    d = plain_signature(account, reply, name)
+    if name in ("none", ""):
+        return d
+    n = ki.notice(A.s, account, d["html"]); p = f'<p style="margin:8px 0 0;font-size:12px;color:#66727a">{H.escape(n)}</p>'
+    return dict(name=d["name"] or "acc", html=d["html"] + p, text=(d["text"] + "\n\n" + n).strip()) if n else d
+
+
+def plain_signature(account, reply=False, name=None):
     """HTML der Signatur, wie sie ans Ende des Textes kommt; "" = keine"""
     s = A.s; use = s.get("sig_use", {}).get(str(account), ["acc", "acc"])
     n = name if name is not None else use[1 if reply else 0]; n = n[2:] if n.startswith("n:") else n; card = s.get("signature_cards", {}).get(n)
@@ -648,7 +667,7 @@ def event_search(q):
 
 @api
 def event_get(id, key=""):
-    return Cal(A.m).get(id, key)
+    e = Cal(A.m).get(id, key); e["join"] = ical.meeting(dict(location=e.get("loc"), description=e.get("desc"))); return e
 
 
 def after(r):
@@ -867,6 +886,8 @@ def account_save(d, password=""):
         raise Ask("Dieses Konto ist schon eingerichtet.")
     if ms:
         return ms_save(d, i)
+    if d.get("auth") == "google":
+        return assist.google_save(d, i)
     if "office365" in d["imap_host"] or "outlook" in d["smtp_host"]:
         raise Ask("Microsoft erlaubt keine Anmeldung per Passwort. Dafür braucht Zugpost die Client-ID.")
     d["username"] = d.get("username", "").strip() or d["email"]; d["name"] = d.get("name", "").strip() or d["email"]; password = password.replace(" ", "") if "gmail" in d["imap_host"] else password; key = f"pw-{i or 0}"; old = net._memory.get(key)
@@ -875,7 +896,7 @@ def account_save(d, password=""):
     if password:
         net._memory[key] = password
     try:
-        x = dict(d, id=i or 0, auth="password", owner=0, smtp_user=""); c = net.imap_connect(x); c.logout(); net.smtp_connect(x).quit()
+        d["auth"] = "password"; x = dict(d, id=i or 0, owner=0, smtp_user=""); c = net.imap_connect(x); c.logout(); net.smtp_connect(x).quit()
     except Exception:
         net._memory.pop(key, None); old is not None and net._memory.__setitem__(key, old); raise
     if i:
@@ -1174,3 +1195,6 @@ def notification(kind, id, what):
         return act({"read": "read", "trash": "trash", "archive": "archive", "junk": "junk"}[what], [id])
     if kind == "task" and what == "done":
         return task_save(dict(id=id, done=1))
+
+
+from . import assist  # noqa: E402  registriert seine Funktionen

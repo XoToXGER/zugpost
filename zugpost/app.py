@@ -813,10 +813,8 @@ def probe_crypt(s):
 
 def probe_smime():
     """Selbsttest: Sind alle Teile für S/MIME und signierte Updates mitgeliefert, und wie vielen Ausstellern vertraut das System?"""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from . import smime
-    import base64
-    Ed25519PublicKey.from_public_bytes(base64.b64decode(update.KEY)); return [smime.verdict(None, b"0", "a@b", b"")[0], len(smime.roots())]
+    return [smime.verdict(None, b"0", "a@b", b"")[0], len(smime.roots())]
 
 
 def probe(w, path):

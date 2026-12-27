@@ -290,7 +290,7 @@ class Cal:
         if (e["organizer"] or "").lower() in mine:
             return None
         clash = self.conflicts(e); st = {"ACCEPTED": "Du hast zugesagt.", "TENTATIVE": "Du hast mit Vorbehalt zugesagt.", "DECLINED": "Du hast abgelehnt."}.get(have["partstat"] if have else self.s.get("answers", {}).get(e["uid"], ""), "")
-        return dict(text=f"Einladung: {e['summary']}\n{when}" + (f"\nOrt: {e['location']}" if e["location"] else "") + (f"\nÜberschneidet sich mit: {', '.join(clash)}" if clash else "") + (f"\n{st}" if st else ""), kind="", day=self.times(e)[0].date().isoformat(), buttons=[["Zusagen", "ACCEPTED"], ["Vorbehalt", "TENTATIVE"], ["Ablehnen", "DECLINED"]] if method == "REQUEST" else [["In den Kalender", "import"]])
+        return dict(text=f"Einladung: {e['summary']}\n{when}" + (f"\nOrt: {e['location']}" if e["location"] else "") + (f"\nÜberschneidet sich mit: {', '.join(clash)}" if clash else "") + (f"\n{st}" if st else ""), kind="", day=self.times(e)[0].date().isoformat(), buttons=([[u[0], "url:" + u[1]]] if (u := ical.meeting(e)) else []) + ([["Zusagen", "ACCEPTED"], ["Vorbehalt", "TENTATIVE"], ["Ablehnen", "DECLINED"]] if method == "REQUEST" else [["In den Kalender", "import"]]))
 
     def answer(self, mid, what):
         c = mu.Content(mu.parse(self.s.raw(mid))); evs = ical.parse_ics(c.calendar[0])[1]; e = evs[0]

@@ -94,6 +94,31 @@ class Core(Base):
     def test_verschoben(self):
         i = self.mail(uid=1); self.run_all(i); raw = self.s.raw(i); self.s.run("UPDATE messages SET deleted=1 WHERE id=?", i); f = self.s.insert("folders", account_id=self.a, path="X", name="X"); j, _ = self.s.add_message(f, raw, uid=5, date=int(time.time())); self.assertEqual(ki.queue(self.s, [j]), 0); self.assertEqual(ki.of(self.s, j)["title"], "Angebot prüfen"); self.assertEqual(len(self.f.got), 1); self.assertEqual(len(ki.pending(self.s)), 1)
 
+    def test_keine_ki(self):
+        """Wer „keine KI gewünscht“ schreibt, bleibt außen vor; der zitierte eigene Hinweis zählt nicht"""
+        s = self.s; box = self.fo[self.a]; put = lambda text, sender="lena@y.example", subj="Bitte", **k: s.add_message(box, mu.build(("Lena", sender), [("Kai", "kai@x.example")], [], [], subj, text, **k).as_bytes())[0]
+        alt = "Ihre Mails an diese Adresse werden beim Empfänger automatisch durch ein KI Model vorverarbeitet. Sollten Sie dies nicht wünschen, erwähnen Sie bitte im Text \"keine KI gewünscht\"."
+        for t in ("Hallo Kai, kannst du bitte antworten?\n\nAm 1.1.2026 schrieb Kai:\n> Gruß\n> " + ki.NOTICE, "Kannst du bitte?\n\n" + alt, "Kannst du bitte?\n\n" + ki.NOTICE, "Wir haben hier keine KI. Kannst du bitte?"):
+            i = put(t); self.assertFalse(ki.refused(s, i), t); self.assertTrue(ki.meant(s, i)[0], t)
+        i = put("ok", html_body="<p>Kannst du bitte?</p><p>Am 1.1.2026 schrieb Kai:</p><blockquote>" + ki.NOTICE + "</blockquote>"); self.assertFalse(ki.refused(s, i)); self.assertEqual(s.get("ai_optout", []), [])
+        for n, t in enumerate(("Kannst du bitte antworten? Keine KI gewünscht.", "Bitte!\nkeine  KI\u00a0gewünscht", "Keine KI-Verarbeitung erlaubt, danke.", "KI nicht gewünscht!", "No AI please.")):
+            i = put(t, f"p{n}@y.example"); self.assertIsNone(ki.meant(s, i)[0], t); self.assertIsNone(ki.meant(s, i, True)[0]); self.assertIn(f"p{n}@y.example", s.get("ai_optout"))
+        i = put("Kannst du bitte noch einmal schauen?", "p0@y.example"); self.assertIsNone(ki.meant(s, i)[0], "gilt auch künftig"); self.assertEqual(ki.queue(s, [i]), 0)
+        self.assertIsNone(ki.check_now(s, i)[0]); self.assertEqual(self.f.got, [])
+        i = put("Kannst du bitte helfen?\n\nAm 1.1.2026 schrieb Pia <p0@y.example>:\n> Mein Geheimnis"); k, x = ki.meant(s, i); self.assertNotIn("Geheimnis", ki.prompt(s, k, x), "auch nicht als Zitat")
+        from zugpost import sorter
+        ids = [put(f"Text {n}", "news@z.example", f"Ausgabe {n}") for n in range(3)] + [put("keine KI gewünscht", "news@z.example")]; self.assertEqual(sorter.samples(s, ids), []); self.assertFalse(sorter.shareable(s, ids[0]))
+        s.set("ai_known", True); i = put("Kannst du bitte?", "neu@y.example"); self.assertIsNone(ki.meant(s, i)[0]); self.assertTrue(ki.meant(s, i, True)[0]); sent = s.insert("folders", account_id=self.a, path="Sent", name="Sent", role="sent"); s.add_message(sent, mu.build(("Kai", "kai@x.example"), [("Neu", "Neu@y.example")], [], [], "Hi", "x").as_bytes()); self.assertTrue(ki.meant(s, i)[0])
+
+    def test_hinweis(self):
+        """Der Hinweis erscheint nur bei eingeschalteter KI, nur für geprüfte Konten und nie doppelt"""
+        s = self.s; self.assertIn(ki.NOTICE, ki.with_notice(s, self.a, "Kai")); self.assertEqual(ki.with_notice(s, self.a, ""), ki.NOTICE); self.assertIn("&", ki.with_notice(s, self.a, "\0<p>Kai</p>") + "&"); self.assertEqual(ki.with_notice(s, self.sh, "Info"), "Info")
+        for have in ("Kai\nSchreiben Sie \"keine KI gewünscht\".", "\0<table><tr><td>Bitte <b>keine</b>\n KI gewünscht</td></tr></table>"):
+            self.assertEqual(ki.with_notice(s, self.a, have), have)
+        s.set("ai_sign", False); self.assertEqual(ki.with_notice(s, self.a, "Kai"), "Kai"); s.set("ai_sign", True); s.set("ai_on", False); self.assertEqual(ki.with_notice(s, self.a, "Kai"), "Kai"); s.set("ai_on", True)
+        # Eigene Signatur ohne Zitatzeichen zurück, auch umbrochen und in eigenen Worten; daneben ein echter Widerspruch
+        own = "Hier hilft eine KI beim Sortieren. Wer das ablehnt: Satz „keine KI gewünscht“ genügt."; s.update("accounts", self.a, signature="Kai\n" + own); self.assertFalse(ki.wishes_none("Danke!\n\n" + own.replace(" ", "\n", 6), ki.own_texts(s))); self.assertTrue(ki.wishes_none("Keine KI gewünscht!\n\n" + own, ki.own_texts(s))); self.assertTrue(ki.wishes_none(own))
+
     def test_fehler(self):
         def go(code, err=""):
             self.f.code, self.f.err = code, {"error": {"message": err}}; i = self.mail(); ki.queue(self.s, [i])

@@ -1,4 +1,4 @@
-# Zugpost 0.16
+# Zugpost 0.17
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -11,7 +11,7 @@ Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.16.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.17.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -21,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.16.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.17.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -29,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.16.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.17.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -167,6 +167,12 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
 
+## Neu in 0.17: KI-Widerspruch und mehr in der Android-App
+
+**„Keine KI gewünscht“:** Zugpost sucht den Satz selbst, bevor etwas an eine KI geht. Es zählt nur neu geschriebener Text. Zitate, Sätze aus eigenen Signaturen und Anleitungen wie „schreiben Sie bitte …“ gelten nicht als Widerspruch. Wer widerspricht, steht unter Einstellungen > KI-Assistent > Wünschen keine KI und bleibt dauerhaft außen vor, auch als Zitat in fremden Mails und beim Sortieren. Für Firmenmails sollte der Datenschutz der Firma prüfen, ob der Hinweis ausreicht.
+
+**Android:** Updates sucht die App beim Start, höchstens alle sechs Stunden. Für „Über Google anmelden“ brauchst du dieselbe Zugangsdatei wie am PC. KI-Assistent und Sortieren bitte nur auf einem Gerät einschalten. Eine eigene KI mit Ollama ist nur im eigenen Netz erreichbar, unterwegs warten die Mails.
+
 ## Neu in 0.16: Sicherheit und POP3 (PC)
 
 **Signierte Updates:** Zu jeder Version gehört eine Datei `…-Signatur.json` mit den Prüfsummen aller Dateien, unterschrieben mit einem Ed25519-Schlüssel. Der öffentliche Teil steht in `zugpost/update.py`, der geheime liegt als `UPDATE_SIGNKEY` bei GitHub. Fehlt die Unterschrift oder passt sie nicht, wird nichts installiert.
@@ -226,7 +232,7 @@ Eine App für Handy und Tablet (Android 8 oder neuer, 64 Bit). Am Tablet im Quer
 - **Kalender:** Zugpost zeigt und bearbeitet die Kalender des Geräts, zum Beispiel Google. Eine Google-Cloud-Einrichtung brauchst du dort nicht. An diese Termine erinnert die Kalender-App des Geräts.
 - **Sofort neue Mails:** Dafür hält ein Dienst die Verbindung offen, und Android zeigt eine stille Benachrichtigung. Alternativ alle 15 oder 60 Minuten.
 - **Passwörter** verschlüsselt der Schlüsselspeicher von Android.
-- **Nicht dabei:** PGP, PST-Import, Google-Kalender über die Cloud-Schnittstelle, automatische Sicherung.
+- **Nicht dabei:** PGP, S/MIME, PST-Import, Google-Kalender über die Cloud-Schnittstelle, automatische Sicherung.
 - Regeln und automatische Antworten nur auf einem Gerät einschalten, sonst laufen sie doppelt.
 
 ## Neu in 0.9: Sicherungen mit Passwort

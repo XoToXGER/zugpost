@@ -143,6 +143,18 @@ class T(unittest.TestCase):
     def test_7_reminder(self):
         n = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=5); i = self.s.insert("events", calendar_id=1, uid="r", summary="Bald", start=n.isoformat(), end=(n + timedelta(hours=1)).isoformat(), tz="Europe/Berlin", reminder=15); got = []; self.w.engine.reminder.disconnect(); self.w.engine.reminder.connect(got.append); self.w.engine.minute(); self.w.engine.minute(); self.assertEqual(len(got), 1); self.s.run("DELETE FROM events WHERE id=?", i)
 
+    def test_ki_hinweis(self):
+        """Hinweis auf die KI steht beim Schreiben unter der Mail und beim Wechseln der Signatur nur einmal"""
+        from zugpost import ki
+        w, s = self.w, self.s; old = s.one("SELECT signature FROM accounts WHERE id=?", self.a)[0]; s.set("ai_accounts", [self.a]); s.set("ai_on", True); s.update("accounts", self.a, signature="Uli"); s.set("signatures", {"Karte": "Uli"}); s.set("signature_cards", {"Karte": dict(html='<table><tr><td><a name="zpsig"></a>Uli Karte</td></tr></table>', fields={})})
+        try:
+            c = ui_compose.Compose(w, self.a, "bo@x.de", subject="x", quote="<p>Am 1.1.2026 um 10:00 schrieb Bo:</p><blockquote>Hallo</blockquote>", reply=True); c.show(); t = lambda: " ".join(c.body.toPlainText().split()); self.assertEqual(t().count("KI-Modell"), 1); self.assertLess(t().index("KI-Modell"), t().index("schrieb Bo"))
+            for n in ("n:Karte", "acc", "n:Karte"):
+                c.named = n; c.swap_signature(); self.assertEqual(t().count("KI-Modell"), 1, n); self.assertEqual("Uli Karte" in t(), n == "n:Karte")
+            c.named = "none"; c.swap_signature(); self.assertNotIn("KI-Modell", t()); self.assertIn("Hallo", t()); c.sent = True; c.close()
+        finally:
+            s.set("ai_on", False); s.update("accounts", self.a, signature=old); s.set("signatures", {}); s.set("signature_cards", {})
+
     def test_smime_und_pop(self):
         """Signieren, lesen, bestätigen, verschlüsselt antworten; POP3-Konto anlegen; verdächtige Links"""
         from unittest import mock

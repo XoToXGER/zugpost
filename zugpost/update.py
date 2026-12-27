@@ -41,6 +41,8 @@ def packaged():
 
 
 def suffix():
+    if plat.ANDROID:
+        return "-Android.apk"
     if plat.WIN:
         return "-Windows.exe"
     if plat.MAC:
@@ -50,14 +52,16 @@ def suffix():
 
 def signed(blob, version):
     """Verzeichnis der Dateien aus der Signaturdatei, wenn sie vom Herausgeber stammt und zu genau dieser Version gehört"""
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from . import ed25519
     try:
-        j = json.loads(blob); t = j["inhalt"].encode(); Ed25519PublicKey.from_public_bytes(base64.b64decode(KEY)).verify(base64.b64decode(j["signatur"]), MARK + t); m = json.loads(t)
+        j = json.loads(blob); t = j["inhalt"].encode()
+        if not ed25519.verify(base64.b64decode(KEY), base64.b64decode(j["signatur"]), MARK + t):
+            raise ValueError
+        m = json.loads(t)
         if number(m["version"]) != version or not isinstance(m["dateien"], dict):
             raise ValueError
         return m["dateien"]
-    except (InvalidSignature, ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise Problem("Dieses Update trägt keine gültige Signatur des Herausgebers. Es wird nicht installiert.") from None
 
 
@@ -85,6 +89,11 @@ def check():
     if not v or v <= number(VERSION):
         return None
     end = suffix(); a = next((a for a in j.get("assets") or [] if end and re.fullmatch(r"[\w.-]+", a.get("name", "")) and a["name"].endswith(end)), None); out = dict(version=".".join(map(str, v)), notes=str(j.get("body") or "")[:20000], name=None)
+    if plat.ANDROID:  # die App wird nicht zu jeder PC-Version neu gebaut: Es zählt die Nummer im Dateinamen
+        n = number((re.search(r"-(\d+\.\d+\.\d+)-Android\.apk$", a["name"]) or [0, ""])[1]) if a else ()
+        if n <= number(VERSION):
+            return None
+        out["version"] = ".".join(map(str, n))
     if a:
         d = re.fullmatch(r"sha256:([0-9a-f]{64})", a.get("digest") or ""); url = a.get("browser_download_url", "")
         if url.startswith(FILES) and 0 < a.get("size", 0) < LIMIT:

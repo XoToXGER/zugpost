@@ -1,13 +1,13 @@
 """Abruf, Postausgang und Erinnerungen fürs Handy: dieselben Regeln wie auf dem PC, aber ohne Oberfläche."""
 import json, threading, time
 from datetime import datetime, timedelta
-from zugpost import extras, ical, mailutil as mu, net, rules
+from zugpost import extras, ical, ki, mailutil as mu, net, rules, sorter
 
 
 class Motor:
     def __init__(self, store, bridge):
         self.s, self.b = store, bridge; self.stop = threading.Event(); self.running, self.again, self.idlers = {}, set(), {}
-        self.lock = threading.RLock(); self.out = threading.Lock(); self.tick_lock = threading.Lock(); self.kick = threading.Event(); self.state, self.next_feeds, self.next_ics = {}, 0, 0
+        self.lock = threading.RLock(); self.out = threading.Lock(); self.tick_lock = threading.Lock(); self.kick = threading.Event(); self.state, self.next_feeds, self.next_ics = {}, 0, 0; self.ai_run, self.ai_after, self.ai_state, self.reading = False, 0, "", lambda: 0
         for r in store.all("SELECT id FROM outbox WHERE status='sendet'"):
             store.update("outbox", r[0], status="Fehler", error="Zugpost wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht schon angekommen ist.")
         threading.Thread(target=self.loop, daemon=True).start()
@@ -54,6 +54,10 @@ class Motor:
         i = a["id"]; self.emit("busy", True)
         try:
             new = net.Syncer(self.s, a, lambda t: self.emit("progress", t), lambda f: self.emit("changed"), ev).run(quick); keep = rules.apply(self.s, new); extras.autoreply(self.s, keep)
+            try:
+                ki.queue(self.s, keep); sorter.incoming(self.s, keep)
+            except Exception:  # die KI darf den Abruf nie stören
+                import traceback; traceback.print_exc()
             self.state[i] = dict(ok=True, text=f"Abgeglichen um {datetime.now():%H:%M}", time=int(time.time())); self.arrived(keep)
         except Exception as e:
             first = self.state.get(i, {}).get("ok", True); self.state[i] = dict(ok=False, text=net.friendly(e), time=int(time.time()))
@@ -66,7 +70,39 @@ class Motor:
         if more and not self.stop.is_set():
             self.sync([i], self.s.one("SELECT 1 FROM ops WHERE account_id=?", i) is None)
         self.state.get(i, {}).get("ok") and self.push_soon()  # was Regeln verschoben haben, gleich an den Server geben
-        self.idle(); self.s.close()
+        self.idle(); self.sort_ready(); self.ai(); self.s.close()
+
+    # --- KI und Sortieren -----------------------------------------------
+    def ai_reset(self):
+        """Nach geänderten Einstellungen sofort neu versuchen"""
+        self.ai_after, self.ai_state = 0, ""; self.ai()
+
+    def ai(self):
+        with self.lock:
+            if self.ai_run or self.offline or self.stop.is_set() or time.time() < self.ai_after or not self.s.get("ai_on", False) or not self.s.one("SELECT 1 FROM hints WHERE status='wait' UNION SELECT 1 FROM sorts WHERE status='wait' AND ?", int(self.s.get("sort_on", False))):
+                return
+            self.ai_run = True
+        halt = lambda: self.stop.is_set() or self.offline
+
+        def work():
+            try:
+                new = ki.work(self.s, halt); sorter.judge(self.s, halt); self.ai_state = ""; self.hinted(new); self.sort_ready()
+            except (ki.Pause, ki.Later) as e:  # zum Beispiel unterwegs, wenn die eigene KI nur zu Hause erreichbar ist
+                first = not self.ai_state; self.ai_state = str(e); self.ai_after = time.time() + (3600 if isinstance(e, ki.Pause) else 300); first and isinstance(e, ki.Pause) and self.emit("error", "KI-Assistent: " + str(e))
+            finally:
+                self.ai_run = False; self.emit("changed")
+        self.bg(work)
+
+    def hinted(self, ids):
+        hs = [h for h in (self.s.one("SELECT * FROM hints WHERE id=?", i) for i in ids) if h and h["status"] in ("open", "done")]
+        if hs and self.s.get("ai_notify", False):
+            hide = self.s.get("notify_hide", False); done = all(h["status"] == "done" for h in hs); self.b.notify(json.dumps([dict(kind="hint", id=-500000, title="Aufgabe angelegt" if done else "Vorschlag für eine Aufgabe", text="" if hide else hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails")]))
+
+    def sort_ready(self):
+        """Mails für freigeschaltete Ordner verschieben; die geöffnete bleibt liegen"""
+        n = sorter.run_ready(self.s, (self.reading(),))
+        if n:
+            self.emit("changed"); self.emit("toast", f"{n} Mail{'s' * (n != 1)} einsortiert"); self.push_soon()
 
     def push_soon(self):
         """Lokale Änderungen kurz sammeln und dann hochladen."""
@@ -172,7 +208,7 @@ class Motor:
                 self.emit("changed"); self.push_soon()
             if not self.offline and time.time() > self.next_feeds:
                 self.next_feeds = self.next_ics = time.time() + 3600; self.bg(self.feeds); self.bg(self.fetch_calendars)
-            self.kick.set(); return self.next_wake()
+            self.ai(); self.kick.set(); return self.next_wake()
 
     def next_wake(self):
         now = datetime.now(); t = int(time.time()); c = [r[0] for q in ("SELECT MIN(snooze_until) FROM messages WHERE snooze_until>0 AND deleted=0", "SELECT MIN(remind) FROM messages WHERE remind>0 AND flagged=1 AND deleted=0", "SELECT MIN(send_at) FROM outbox WHERE status='wartet'") for r in self.s.all(q) if r[0]]

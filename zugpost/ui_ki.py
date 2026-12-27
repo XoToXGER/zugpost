@@ -3,8 +3,8 @@ import json, time
 from datetime import date
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
-from . import ki, net
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from . import ki, mailutil as mu, net
 from .ui_common import *
 
 COLOR = {1: ("#b8412f", "#f08a72"), 0: ("#9a6a12", "#e0b050"), -1: ("#66747b", "#9aa6ac")}
@@ -128,8 +128,20 @@ def page(dlg, l):
     def picked(_):
         s.set("ai_accounts", [acc.item(k).data(Qt.UserRole) for k in range(acc.count()) if acc.item(k).checkState() == Qt.Checked]); st.text().startswith("Hake") and say("")
     on.toggled.connect(switch); acc.itemChanged.connect(picked); kind.currentIndexChanged.connect(lambda: (s.set("ai_kind", kind.currentData()), show(), say(""), e.ai_reset())); test.clicked.connect(check); find.clicked.connect(search); key.editingFinished.connect(lambda: None); rm.clicked.connect(lambda: (net.secret_del("ai-key"), state(), say("Der Schlüssel ist entfernt.")))
-    dlg.part(f, "Feinheiten"); dlg.tx(f, "ai_names", "Weitere Namen", ph="Spitznamen, mit Komma getrennt"); f.addRow("", hint("Vor- und Nachname aus deinen Konten kennt Zugpost schon.")); dlg.ch(f, "ai_skip_private", "Als privat oder vertraulich gekennzeichnete Mails nie prüfen", True); dlg.ch(f, "ai_notify", "Bei neuen Vorschlägen benachrichtigen", False)
-    nev = QListWidget(); nev.setMaximumHeight(80); nev.addItems(s.get("ai_never", [])); f.addRow("Nie vorschlagen von", nev); nr = QPushButton("Markierten Absender entfernen"); nr.setMaximumWidth(260); nr.clicked.connect(lambda: nev.currentRow() >= 0 and (nev.takeItem(nev.currentRow()), s.set("ai_never", [nev.item(k).text() for k in range(nev.count())]))); f.addRow("", nr); show(); state(); e.ai_state and say(e.ai_state, False)
+    dlg.part(f, "Feinheiten"); dlg.tx(f, "ai_names", "Weitere Namen", ph="Spitznamen, mit Komma getrennt"); f.addRow("", hint("Vor- und Nachname aus deinen Konten kennt Zugpost schon.")); dlg.ch(f, "ai_skip_private", "Als privat oder vertraulich gekennzeichnete Mails nie prüfen", True); dlg.ch(f, "ai_known", "Nur Absender prüfen, denen du schon geschrieben hast", False); f.addRow("", hint("So hat jeder den Hinweis in deiner Signatur gesehen, bevor die KI eine Mail von ihm prüft. Gilt für Aufgabenvorschläge, nicht fürs Sortieren.")); dlg.ch(f, "ai_notify", "Bei neuen Vorschlägen benachrichtigen", False)
+    nev = QListWidget(); nev.setMaximumHeight(80); nev.addItems(s.get("ai_never", [])); f.addRow("Nie vorschlagen von", nev); nr = QPushButton("Markierten Absender entfernen"); nr.setMaximumWidth(260); nr.clicked.connect(lambda: nev.currentRow() >= 0 and (nev.takeItem(nev.currentRow()), s.set("ai_never", [nev.item(k).text() for k in range(nev.count())]))); f.addRow("", nr); dlg.ch(f, "ai_sign", "Hinweis auf die KI automatisch unter meine Mails setzen", True); nt = QPlainTextEdit(s.get("ai_notice", "") or ki.NOTICE); nt.setMaximumHeight(84); nt.setTabChangesFocus(True); nt.setAccessibleName("Hinweis auf die KI"); f.addRow("Text", nt); nh = hint(""); f.addRow("", nh)
+
+    def text():
+        t = nt.toPlainText().strip(); good = not t or bool(ki.WISH.search(t)); nh.setText("Gilt für die oben angehakten Konten. Steht so ein Satz schon in der Signatur, kommt er nicht doppelt." if good else "Der Text muss „keine KI gewünscht“ enthalten, sonst wissen Empfänger nicht, was sie schreiben sollen. Bis dahin gilt der letzte Text.")
+        if good:
+            s.set("ai_notice", "" if t == ki.NOTICE else t)
+    nt.textChanged.connect(text); text(); out = QListWidget(); out.setMaximumHeight(80); out.setAccessibleName("Absender, die keine KI wünschen"); out.addItems(s.get("ai_optout", [])); f.addRow("Wünschen keine KI", out); f.addRow("", hint("Schreibt jemand „keine KI gewünscht“, landet er von selbst hier. Seine Mails gehen dann nie an die KI, auch nicht beim Sortieren.")); oa = QPushButton("Absender eintragen …"); od = QPushButton("Markierten Absender freigeben"); oh = QHBoxLayout(); oh.addWidget(oa); oh.addWidget(od); oh.addStretch(); f.addRow("", oh); keep = lambda: s.set("ai_optout", sorted({out.item(k).text() for k in range(out.count())}))
+
+    def add():
+        t, ok = QInputDialog.getText(dlg, "Keine KI", "E-Mail-Adresse:"); t = t.strip().lower()
+        if ok and mu.valid_address(t) and t not in s.get("ai_optout", []):
+            out.addItem(t); keep()
+    oa.clicked.connect(add); od.clicked.connect(lambda: out.currentRow() >= 0 and (out.takeItem(out.currentRow()), keep())); show(); state(); e.ai_state and say(e.ai_state, False)
 
 
 def guarded(w, fn, ok, bad):
