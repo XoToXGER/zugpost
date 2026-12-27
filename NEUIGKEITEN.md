@@ -2,6 +2,7 @@
 
 ### Geändert
 
+- Sortieren: Die KI soll Mails seltener in Ordner legen, die nur ähnlich klingen, und Bestellungen von Reisen und Buchungen unterscheiden.
 - Android: Der KI-Assistent arbeitet nur noch mit Claude. Die lokale KI gibt es am PC. War sie in der App eingestellt, ist der KI-Assistent dort jetzt aus.
 
 ## 0.18.0 (27.12.2026)
