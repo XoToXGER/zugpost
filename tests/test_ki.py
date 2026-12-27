@@ -107,7 +107,9 @@ class Core(Base):
         self.assertIsNone(ki.check_now(s, i)[0]); self.assertEqual(self.f.got, [])
         i = put("Kannst du bitte helfen?\n\nAm 1.1.2026 schrieb Pia <p0@y.example>:\n> Mein Geheimnis"); k, x = ki.meant(s, i); self.assertNotIn("Geheimnis", ki.prompt(s, k, x), "auch nicht als Zitat")
         from zugpost import sorter
-        ids = [put(f"Text {n}", "news@z.example", f"Ausgabe {n}") for n in range(3)] + [put("keine KI gewünscht", "news@z.example")]; self.assertEqual(sorter.samples(s, ids), []); self.assertFalse(sorter.shareable(s, ids[0]))
+        ids = [put(f"Text {n}", "news@z.example", f"Ausgabe {n}") for n in range(3)] + [put("keine KI gewünscht", "news@z.example")]; self.assertEqual(sorter.samples(s, ids), []); self.assertTrue(ki.refused(s, ids[0]))
+        # Eine nach dem Löschen neu vergebene Nummer darf nicht als geprüft gelten
+        i = put("Hallo", "alt@z.example"); self.assertFalse(ki.refused(s, i)); self.assertFalse(ki.refused(s, i)); s.raw_path(i).write_bytes(mu.build(("Alt", "alt@z.example"), [("Kai", "kai@x.example")], [], [], "Neu", "Bitte keine KI gewünscht").as_bytes()); self.assertTrue(ki.refused(s, i))
         s.set("ai_known", True); i = put("Kannst du bitte?", "neu@y.example"); self.assertIsNone(ki.meant(s, i)[0]); self.assertTrue(ki.meant(s, i, True)[0]); sent = s.insert("folders", account_id=self.a, path="Sent", name="Sent", role="sent"); s.add_message(sent, mu.build(("Kai", "kai@x.example"), [("Neu", "Neu@y.example")], [], [], "Hi", "x").as_bytes()); self.assertTrue(ki.meant(s, i)[0])
 
     def test_hinweis(self):

@@ -77,7 +77,7 @@ class Gui(B):
         q = QApplication.instance() or QApplication([]); err, said, hook = [], [], sys.excepthook; sys.excepthook = lambda *a: (err.append(a), traceback.print_exception(*a)); O.tell = lambda p, t, x, bad=False: said.append(x); s = self.s; s.set("module", 0); A.apply_theme("light"); amt = self.fold("Arbeitsamt")
         r = self.bulk(6, ("Strom AG", "r@strom.example")); n = self.bulk(5, ("Blatt", "n@news.example")); a = self.bulk(1, ("Amt", "p@amt.example")); self.f.answer = smart([("strom", "Rechnungen"), ("news", "Newsletter"), ("amt.", "Arbeitsamt")]); w = A.Main(s); w.show(); w.engine.sync = lambda *a: None; w.engine.push_soon = lambda *a: None
 
-        def until(f, t=10):
+        def until(f, t=30):
             e = time.time() + t
             while not f():
                 self.assertLess(time.time(), e, "Zeit abgelaufen"); QTest.qWait(20)

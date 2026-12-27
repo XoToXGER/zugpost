@@ -83,22 +83,21 @@ def ai_ready(store, aid):
     return bool(store.get("ai_on", False)) and ki.allowed(store, aid)
 
 
-def shareable(store, mid):
-    if ki.refused(store, mid):
-        return False
-    h = mu.parse(store.raw(mid))
+def shareable(store, h):
     return h.get_content_type() not in ("multipart/encrypted", "application/pkcs7-mime", "application/x-pkcs7-mime") and not (store.get("ai_skip_private", True) and mu.hdr(h, "Sensitivity").strip().lower() in ("personal", "private", "company-confidential"))
 
 
 def samples(store, ids, n=4):
     """Betreffzeilen als Beispiel; Verschlüsseltes und Vertrauliches nie"""
-    out = []
-    if any(ki.refused(store, i) for i in ids[:20]):
-        return out
+    out, hs = [], {}
     for i in ids[:20]:
+        raw = store.raw(i); hs[i] = mu.parse(raw)
+        if ki.refused(store, i, hs[i] if raw else None):
+            return []
+    for i, h in hs.items():
         if len(out) >= n:
             break
-        if shareable(store, i):
+        if shareable(store, h):
             out.append(ki.clip(re.sub(r"[\s\x00-\x1f]+", " ", store.one("SELECT subject FROM messages WHERE id=?", i)[0] or "(kein Betreff)"), 90))
     return list(dict.fromkeys(out))
 

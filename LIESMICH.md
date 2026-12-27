@@ -11,7 +11,7 @@ Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.17.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.17.1-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -21,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.17.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.17.1-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -29,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.17.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.17.1-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 

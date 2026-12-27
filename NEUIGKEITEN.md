@@ -1,3 +1,9 @@
+## 0.17.1 (27.12.2026)
+
+### Behoben
+
+- Sortieren ist wieder so schnell wie in 0.16. Die neue Prüfung auf „keine KI gewünscht“ hatte es ausgebremst.
+
 ## 0.17.0 (27.12.2026)
 
 ### Neu

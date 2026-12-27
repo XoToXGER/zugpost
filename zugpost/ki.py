@@ -74,7 +74,7 @@ def wishes_none(text, own=()):
     if not hit(text):
         return False
     flat = lambda t: " ".join(re.findall(r"\w+", t.lower())); t = flat(text)
-    for o in own:  # auch ohne Zitatzeichen zurückgeschickt
+    for o in own() if callable(own) else own:  # auch ohne Zitatzeichen zurückgeschickt
         for l in o.splitlines():
             t = t.replace(flat(l), " ") if WISH.search(l) else t
     return hit(t)
@@ -101,7 +101,10 @@ def with_notice(store, aid, sig):
     return f'\0<table border="0" cellspacing="0" cellpadding="0" bgcolor="#ffffff"><tr><td bgcolor="#ffffff">{sig[1:]}{p}</td></tr></table>' if sig.startswith("\0") else (sig + "\n\n" + n).strip()
 
 
-def refused(store, mid):
+_clean = {}  # schon geprüfte Mails ohne den Satz, je Ablage
+
+
+def refused(store, mid, msg=None):
     """Absender, der keine KI möchte. Geprüft wird nur hier im Programm; wer es einmal schreibt, bleibt auch künftig außen vor."""
     m = store.one("SELECT sender,subject FROM messages WHERE id=?", mid)
     if not m:
@@ -109,9 +112,23 @@ def refused(store, mid):
     known = store.get("ai_optout", [])
     if m["sender"] and m["sender"] in known:
         return True
-    if wishes_none((m["subject"] or "") + "\n" + parts(mu.Content(mu.parse(store.raw(mid))))[0], own_texts(store)):
-        m["sender"] and store.set("ai_optout", sorted({*known, m["sender"]})); return True
-    return False
+    try:  # Nummern können nach dem Löschen neu vergeben werden, deshalb zählt die Datei mit
+        st = store.raw_path(mid).stat(); key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    seen = _clean.setdefault(str(store.dir), {})
+    if key and seen.get(mid) == key:
+        return False
+    if msg is None:
+        raw = store.raw(mid)
+        if not raw:  # noch nicht geladen: beim nächsten Mal erneut ansehen
+            return wishes_none(m["subject"] or "")
+        msg = mu.parse(raw)
+    c = mu.Content(msg); t = m["subject"] or ""
+    if not (c.text or "").strip() or WISH.search(t) or WISH.search(c.text):  # ohne Treffer im ganzen Text ist kein Zerlegen nötig
+        if wishes_none(t + "\n" + parts(c)[0], lambda: own_texts(store)):
+            m["sender"] and store.set("ai_optout", sorted({*known, m["sender"]})); return True
+    len(seen) > 50000 and seen.clear(); seen[mid] = key; return False
 
 
 def wrote_to(store, addr):
