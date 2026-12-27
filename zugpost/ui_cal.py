@@ -1,7 +1,7 @@
 import json, os, re, time, uuid
 from datetime import date, datetime, timedelta, timezone
-from PySide6.QtCore import QDate, QDateTime, QPoint, QRect, QRectF, QSize, Qt, QTime, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QDate, QDateTime, QPoint, QRect, QRectF, QSize, Qt, QTime, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QColorDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
 from . import extras, gcal, ical, mailutil as mu, ui_extra as X
@@ -168,7 +168,7 @@ class Grid(QWidget):
                 self.drag["moved"] = True
             self.update()
         else:
-            r, o = self.find(pt); self.setCursor(Qt.SizeVerCursor if o and pt.y() > r.bottom() - 6 else Qt.ArrowCursor); self.setToolTip(self.p.tip(o) if o else "")
+            r, o = self.find(pt); self.setCursor(Qt.SizeVerCursor if o and pt.y() > r.bottom() - 6 else Qt.ArrowCursor); self.setToolTip(plain_tip(self.p.tip(o)) if o else "")
 
     def mouseReleaseEvent(self, e):
         d = self.drag
@@ -243,7 +243,7 @@ class EventDialog(QDialog):
 
     def __init__(self, page, e):
         super().__init__(page.window()); self.p, self.s, self.e = page, page.s, e; self.orig = page.local_times(e); self.setWindowTitle("Termin bearbeiten" if e.get("id") else "Neuer Termin"); self.resize(560, 640); v = QVBoxLayout(self); f = QFormLayout(); v.addLayout(f)
-        self.title = QLineEdit(e["summary"]); self.loc = QLineEdit(e["location"]); f.addRow("Titel", self.title); lr = QHBoxLayout(); lr.addWidget(self.loc, 1); lr.addWidget(button("link", "Link für eine Online-Besprechung einfügen", self.online)); f.addRow("Ort", lr); self.allday = QCheckBox("Ganztägig"); self.allday.setChecked(bool(e["allday"])); a, b = self.p.local_times(e)
+        self.title = QLineEdit(e["summary"]); self.loc = QLineEdit(e["location"]); f.addRow("Titel", self.title); lr = QHBoxLayout(); lr.addWidget(self.loc, 1); lr.addWidget(button("link", "Link für eine Online-Besprechung einfügen", self.online)); mt = ical.meeting(e); mt and lr.addWidget(X.push("Beitreten", lambda: QDesktopServices.openUrl(QUrl(mt[1])))); f.addRow("Ort", lr); self.allday = QCheckBox("Ganztägig"); self.allday.setChecked(bool(e["allday"])); a, b = self.p.local_times(e)
         self.d1, self.t1, self.d2, self.t2 = QDateEdit(QDate(a.date())), QTimeEdit(QTime(a.time())), QDateEdit(QDate((b - timedelta(days=1) if e["allday"] and b > a else b).date())), QTimeEdit(QTime(b.time()))
         for d in (self.d1, self.d2):
             d.setCalendarPopup(True); d.setDisplayFormat("ddd dd.MM.yyyy")
@@ -689,6 +689,8 @@ class CalendarPage(QWidget):
 
     def menu(self, o, pos):
         m = QMenu(self); ro = self.readonly(o); m.addAction("Öffnen", lambda: self.edit(o))
+        if u := ical.meeting(o.e):
+            m.addAction(u[0], lambda: QDesktopServices.openUrl(QUrl(u[1])))
         if not ro:
             m.addAction("Duplizieren", lambda: self.duplicate(o)); c = m.addMenu("Kategorie"); [c.addAction(n or "Keine", lambda n=n: (self.s.update("events", o.e["id"], category=n), gcal.touch(self.s, o.e["id"]), self.refresh(), self.synced())) for n in [""] + [r[0] for r in self.s.all("SELECT name FROM categories")]]; m.addSeparator(); m.addAction("Löschen …", lambda: self.delete(o))
         if self.guest(o.e) and gcal.is_google(self.s, o.e["calendar_id"]):

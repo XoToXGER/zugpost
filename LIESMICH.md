@@ -1,4 +1,4 @@
-# Zugpost 0.15
+# Zugpost 0.16
 
 E-Mail, Kalender, Kontakte, Aufgaben und Notizen in einem Programm für CachyOS und andere Arch-Systeme, Windows und macOS.
 
@@ -11,7 +11,7 @@ Ab 0.13 geht es auch im Programm: Hilfe > Auf Updates prüfen.
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.15.0-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.16.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -21,7 +21,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.15.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.16.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -29,7 +29,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.15.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.16.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -167,6 +167,14 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
 
+## Neu in 0.16: Sicherheit und POP3 (PC)
+
+**Signierte Updates:** Zu jeder Version gehört eine Datei `…-Signatur.json` mit den Prüfsummen aller Dateien, unterschrieben mit einem Ed25519-Schlüssel. Der öffentliche Teil steht in `zugpost/update.py`, der geheime liegt als `UPDATE_SIGNKEY` bei GitHub. Fehlt die Unterschrift oder passt sie nicht, wird nichts installiert.
+
+**S/MIME:** Einstellungen > Verschlüsselung > eigenes Zertifikat importieren (.p12 oder .pfx). Danach erscheinen im Schreibfenster „Signieren“ und „Verschlüsseln“. Zertifikate anderer merkt sich Zugpost aus gültig signierten Mails. Verschlüsseln geht mit RSA-Zertifikaten. Der Betreff bleibt lesbar, ein Rückruf von Zertifikaten wird nicht geprüft, und die Suche findet keinen verschlüsselten Text.
+
+**POP3:** Beim Hinzufügen eines Kontos unter „Abruf“ wählen. POP3 holt nur den Posteingang, Ordner und Lesestatus gleichen sich nicht mit anderen Geräten ab. Zugpost löscht auf dem Server nur, was es selbst abgeholt hat, und nur, wenn du es so einstellst.
+
 ## Neu in 0.13: Sortier-Assistent und Updates (PC)
 
 **Einmal aufräumen:** Start > Verschieben > Sortieren > Postfach sortieren. Wähle das Konto und klicke auf „Vorschläge machen“. Du kannst Ordner umbenennen, zusammenlegen, Absender umhängen oder abwählen. Erst „Einsortieren“ legt neue Ordner im Postfach an und verschiebt die Mails.
@@ -296,7 +304,7 @@ Gut zu wissen:
 ## Was fehlt
 
 - Abgleich des Kalenders mit Nextcloud, iCloud oder Outlook und Abgleich von Kontakten. Mit Google Kalender geht es.
-- POP3, S/MIME, LDAP, Seriendruck, Kalender freigegebener Postfächer
+- LDAP, Seriendruck, Kalender freigegebener Postfächer
 - Regeln laufen nur, während Zugpost offen ist, nicht auf dem Server.
 - Microsoft-eigene Dienste wie Teams, Copilot, Exchange-Raumsuche oder Nachrichtenrückruf
 
@@ -305,6 +313,9 @@ Gut zu wissen:
 - Passwörter liegen im Schlüsselbund des Systems, nie in der Datenbank.
 - Nachrichten liegen unverschlüsselt im Datenordner, nur für dein Benutzerkonto lesbar. Verschlüssele deshalb die Festplatte.
 - Sicherungen lassen sich mit einem Passwort verschlüsseln.
+- Updates werden nur mit gültiger Unterschrift des Herausgebers installiert.
+- Vor Links, die woanders hinführen als angezeigt, und vor riskanten Anhängen warnt Zugpost.
+- Entschlüsselte Mails laden nie etwas aus dem Netz nach.
 - Externe Bilder sind blockiert, Skripte in Mails abgeschaltet, Server-Zertifikate werden immer geprüft.
 
 ## Tastatur

@@ -179,7 +179,7 @@ class TasksPage(QWidget):
         for i, r in enumerate(self.rows):
             c = QTableWidgetItem(); c.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable); c.setCheckState(Qt.Checked if r["done"] else Qt.Unchecked); self.t.setItem(i, 0, c)
             for k, t in ((1, r["title"]), (2, date.fromisoformat(r["due"]).strftime("%d.%m.%Y") if r["due"] else ""), (3, dict(self.PR)[r["priority"]] if r["priority"] else "")):
-                x = QTableWidgetItem(t); f = x.font(); f.setStrikeOut(bool(r["done"])); x.setFont(f); x.setToolTip(r["notes"]) if k == 1 else None
+                x = QTableWidgetItem(t); f = x.font(); f.setStrikeOut(bool(r["done"])); x.setFont(f); x.setToolTip(plain_tip(r["notes"])) if k == 1 else None
                 if r["done"] and self.s.get("color_done"):
                     x.setForeground(QColor(self.s.get("color_done")))
                 if k == 2 and r["due"] and r["due"] < td and not r["done"]:

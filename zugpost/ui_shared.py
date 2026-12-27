@@ -11,7 +11,7 @@ NO = {"microsoft": "Private Konten bei outlook.com und live.de kennen keine frei
 
 
 def owners(s):
-    return s.all("SELECT * FROM accounts WHERE kind='imap' AND owner=0 ORDER BY position,id")
+    return s.all("SELECT * FROM accounts WHERE kind='imap' AND proto!='pop3' AND owner=0 ORDER BY position,id")
 
 
 def kind(a):

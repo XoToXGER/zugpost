@@ -2,7 +2,7 @@ import json, os, re, time, webbrowser
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_sort
+from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_smime, ui_sort
 from .ui_common import *
 from .ui_misc import boxes
 
@@ -22,7 +22,7 @@ class AccountDialog(QDialog):
         self.srv = {}
         for p, t, d in (("imap", "Posteingang (IMAP)", 993), ("smtp", "Postausgang (SMTP)", 465)):
             h = QHBoxLayout(); x = self.srv[p] = (QLineEdit(a.get(p + "_host") or ""), QSpinBox(minimum=1, maximum=65535, value=a.get(p + "_port") or d), combo(SEC, a.get(p + "_sec", "ssl"))); h.addWidget(x[0], 1); h.addWidget(x[1]); h.addWidget(x[2]); w = QWidget(); w.setLayout(h); h.setContentsMargins(0, 0, 0, 0); f.addRow(t, w); self.rows = getattr(self, "rows", []) + [w]
-        L("username", "Benutzername", "meist die E-Mail-Adresse"); self.rows.append(self.w["username"]); self.more = QCheckBox("Serverdaten anzeigen"); self.more.toggled.connect(self.show_servers); f.insertRow(f.getWidgetPosition(self.rows[0])[0], "", self.more); L("name", "Kontoname"); self.days = combo([(30, "1 Monat"), (90, "3 Monate"), (365, "1 Jahr"), (0, "Alles")], a.get("sync_days", 90)); f.addRow("Nachrichten laden", self.days); self.sent = QCheckBox("Gesendete Nachrichten im Ordner „Gesendet“ ablegen"); self.sent.setChecked(bool(a.get("save_sent", 1))); f.addRow("", self.sent)
+        L("username", "Benutzername", "meist die E-Mail-Adresse"); self.imaprow = self.rows[0]; self.rows.append(self.w["username"]); self.more = QCheckBox("Serverdaten anzeigen"); self.more.toggled.connect(self.show_servers); f.insertRow(f.getWidgetPosition(self.rows[0])[0], "", self.more); L("name", "Kontoname"); self.days = combo([(30, "1 Monat"), (90, "3 Monate"), (365, "1 Jahr"), (0, "Alles")], a.get("sync_days", 90)); f.addRow("Nachrichten laden", self.days); self.proto = combo([("imap", "IMAP: Ordner und Status überall gleich (empfohlen)"), ("pop3", "POP3: nur den Posteingang auf diesen Rechner holen")], a.get("proto", "imap")); f.insertRow(f.getWidgetPosition(self.auth)[0] + 1, "Abruf", self.proto); self.proto.setEnabled(not acc); self.keepon = combo([(-1, "Immer auf dem Server lassen"), (30, "Nach 30 Tagen löschen"), (14, "Nach 14 Tagen löschen"), (7, "Nach 7 Tagen löschen"), (0, "Sofort nach dem Abruf löschen")], a.get("pop_keep", -1)); f.insertRow(f.getWidgetPosition(self.days)[0] + 1, "Auf dem Server", self.keepon); self.proto.currentIndexChanged.connect(self.known); self.sent = QCheckBox("Gesendete Nachrichten im Ordner „Gesendet“ ablegen"); self.sent.setChecked(bool(a.get("save_sent", 1))); f.addRow("", self.sent)
         self.sig = QPlainTextEdit(a.get("signature", "")); self.sig.setMaximumHeight(90); f.addRow("Signatur", self.sig); self.msg = label("", wrap=True); v.addWidget(self.msg); self.bb = boxes(self, "Prüfen und speichern"); v.addWidget(self.bb); self.more.setChecked(True); self.show_auth()
         if preset:  # vom Einrichtungs-Assistenten
             self.known(); pick(self.prov, preset["prov"]); pick(self.auth, preset["auth"]); preset.get("client") and self.client.setText(preset["client"])
@@ -33,13 +33,18 @@ class AccountDialog(QDialog):
     def show_servers(self, on):
         [self.f.setRowVisible(w, on) for w in self.rows]
 
+    def pop(self):
+        return self.proto.currentData() == "pop3"
+
     def provider(self):
         """Gewählter oder an der Adresse erkannter Anbieter"""
         d = self.w["email"].text().strip().split("@")[-1].lower(); return self.prov.currentData() or next((k for k, v in PROVIDERS.items() if d in v[1]), "")
 
     def show_auth(self, *_):
-        ms = self.auth.currentData() == "microsoft"; go = self.auth.currentData() == "google"; self.f.setRowVisible(self.pw, not ms and not go); p = self.provider(); self.f.setRowVisible(self.client, ms); self.f.setRowVisible(self.auth, ms or go or p in ("", "other", "microsoft", "google")); self.f.setRowVisible(self.link, p == "google" and not ms and not go); self.f.setRowVisible(self.gfile, go); self.f.setRowVisible(self.gcal, go); self.f.setRowVisible(self.relog, bool(self.acc) and (ms or go)); self.gfile.setText("Andere Zugangsdatei wählen …" if go and gcal.client(self.s) else "Zugangsdatei von Google wählen …")
+        ms = self.auth.currentData() == "microsoft"; go = self.auth.currentData() == "google"; self.f.setRowVisible(self.pw, not ms and not go); p = self.provider(); self.f.setRowVisible(self.client, ms); self.f.setRowVisible(self.auth, not self.pop() and (ms or go or p in ("", "other", "microsoft", "google"))); self.f.setRowVisible(self.proto, not ms and not go or self.pop()); self.f.setRowVisible(self.keepon, self.pop()); self.f.setRowVisible(self.sent, not self.pop()); self.f.labelForField(self.imaprow).setText("Posteingang (POP3)" if self.pop() else "Posteingang (IMAP)"); self.f.setRowVisible(self.link, p == "google" and not ms and not go); self.f.setRowVisible(self.gfile, go); self.f.setRowVisible(self.gcal, go); self.f.setRowVisible(self.relog, bool(self.acc) and (ms or go)); self.gfile.setText("Andere Zugangsdatei wählen …" if go and gcal.client(self.s) else "Zugangsdatei von Google wählen …")
         self.f.labelForField(self.pw).setText("App-Passwort" if p in ("google", "icloud") else "Passwort"); self.pw.setPlaceholderText("unverändert lassen" if self.acc else "16 Buchstaben von Google" if p == "google" else "")
+        if self.pop():
+            self.hint.setText({"microsoft": "Microsoft erlaubt POP3 nicht mehr mit Passwort. Nimm für dieses Konto IMAP.", "icloud": "Apple bietet kein POP3 an. Nimm für dieses Konto IMAP."}.get(p, "POP3 holt nur den Posteingang. Ordner, gelesene und verschobene Mails gleichen sich nicht mit anderen Geräten ab. Einschalten musst du POP3 meist in den Einstellungen des Postfachs beim Anbieter." + (" Google nimmt hier nur ein App-Passwort." if p == "google" else ""))); return
         self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Bei einem Firmenkonto bekommst du die Client-ID von deiner IT. Privat brauchst du einmalig eine eigene, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else ("Zum Speichern öffnet sich der Browser, und du meldest dich bei Google an. Google warnt vor einer nicht geprüften App: Das ist deine eigene. Über „Erweitert“ geht es weiter. Setze dann alle Häkchen." if gcal.client(self.s) else "Dafür brauchst du einmalig eine Zugangsdatei von Google. Der Assistent unter Datei > Konto hinzufügen führt dich dorthin.") if go else {"google": "Google Mail erkannt, die Server sind schon eingetragen. Google nimmt hier nicht dein normales Passwort, sondern ein App-Passwort. Dafür muss die Bestätigung in zwei Schritten eingeschaltet sein. Ohne App-Passwort geht es mit „Über Google anmelden“.", "icloud": "iCloud erkannt, die Server sind schon eingetragen. Apple verlangt ein app-spezifisches Passwort (account.apple.com > Anmeldung und Sicherheit).",
                            "gmx": "GMX erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein.", "webde": "WEB.DE erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein."}.get(p, ""))
 
@@ -48,9 +53,11 @@ class AccountDialog(QDialog):
         now = tuple(x for p in ("imap", "smtp") for x in (self.srv[p][0].text(), self.srv[p][1].value(), self.srv[p][2].currentData()))
         if self.srv["imap"][0].text() and now != self.auto:
             return False
+        if self.pop() and r[0] in net.PRE_IMAP:
+            r = (net.POP.get(r[0], ""), 995, "ssl") + tuple(r[3:])
         for i, p in ((0, "imap"), (3, "smtp")):
             self.srv[p][0].setText(r[i]); self.srv[p][1].setValue(r[i + 1]); pick(self.srv[p][2], r[i + 2])
-        self.auto = tuple(r); ms = k == "microsoft" or "office365" in r[0] or "outlook" in r[0]; pick(self.auth, "microsoft" if ms else "google" if k == "google" and gcal.client(self.s) else "password"); self.sent.setChecked(not (ms or "gmail" in r[0])); return True
+        self.auto = tuple(r); ms = k == "microsoft" or "office365" in r[0] or "outlook" in r[0]; pick(self.auth, "password" if self.pop() else "microsoft" if ms else "google" if k == "google" and gcal.client(self.s) else "password"); self.sent.setChecked(not (ms or "gmail" in r[0])); return True
 
     def known(self, *_):
         """Bekannte Anbieter sofort beim Tippen erkennen, ohne Netz."""
@@ -75,14 +82,16 @@ class AccountDialog(QDialog):
         def done(r):
             if self.w["email"].text().strip() == e and self.fill(r, ""):
                 self.msg.setText("Servereinstellungen vorausgefüllt. Bitte kurz prüfen."); self.show_auth()
-        background(self.s, lambda _: net.discover(e), done, lambda x: self.msg.setText("Nichts gefunden. Bitte die Server von Hand eintragen."))
+        background(self.s, lambda _, k=self.proto.currentData(): net.discover(e, k), done, lambda x: self.msg.setText("Nichts gefunden. Bitte die Server von Hand eintragen."))
 
     def accept(self):
-        g = lambda k: self.w[k].text().strip(); d = dict(self.acc, kind="imap", email=g("email"), realname=g("realname"), username=g("username") or g("email"), name=g("name") or g("email"), auth=self.auth.currentData(), oauth_client=self.client.text().strip(), sync_days=self.days.currentData(), save_sent=int(self.sent.isChecked()), signature=self.sig.toPlainText().strip())
+        g = lambda k: self.w[k].text().strip(); d = dict(self.acc, kind="imap", email=g("email"), realname=g("realname"), username=g("username") or g("email"), name=g("name") or g("email"), auth="password" if self.pop() else self.auth.currentData(), proto=self.proto.currentData(), pop_keep=self.keepon.currentData(), oauth_client=self.client.text().strip(), sync_days=self.days.currentData(), save_sent=int(self.sent.isChecked() or self.pop()), signature=self.sig.toPlainText().strip())
         for p in ("imap", "smtp"):
             d[p + "_host"], d[p + "_port"], d[p + "_sec"] = self.srv[p][0].text().strip(), self.srv[p][1].value(), self.srv[p][2].currentData()
         if not mu.valid_address(d["email"]) or not d["imap_host"] or not d["smtp_host"]:
             self.msg.setText("Bitte E-Mail-Adresse und beide Server ausfüllen."); return
+        if self.pop() and d["pop_keep"] >= 0 and d["pop_keep"] != self.acc.get("pop_keep", -1) and not ask(self, "Auf dem Server löschen?", "Zugpost löscht abgeholte Nachrichten dann beim Anbieter. Sie liegen danach nur noch auf diesem Rechner, andere Geräte sehen sie nicht mehr. Eine automatische Sicherung ist dafür dringend zu empfehlen (Einstellungen > Daten).", "Löschen lassen", danger=True):
+            return
         tid = d.get("id") or "neu"; d["id"] = tid; self.pend = d
         if d["auth"] == "microsoft":
             if not d["oauth_client"]:
@@ -163,12 +172,12 @@ class AccountDialog(QDialog):
         self.bb.setEnabled(False); self.msg.setText("Verbindung wird geprüft …"); d = self.pend; net._tokens.pop(d["id"], None)
 
         def t(_):
-            c = net.imap_connect(d); c.logout(); net.smtp_connect(d).quit()
+            c = net.pop_connect(d) if net.is_pop(d) else net.imap_connect(d); c.quit() if net.is_pop(d) else c.logout(); net.smtp_connect(d).quit()
 
         def good(_):
             i = d.pop("id"); new = i == "neu"
             if new:
-                i = self.s.insert("accounts", **d)
+                i = self.s.insert("accounts", **d); net.is_pop(d) and net.pop_folders(self.s, i)
             else:
                 self.s.update("accounts", i, **d); self.s.run("UPDATE accounts SET imap_host=?,imap_port=?,imap_sec=?,smtp_host=?,smtp_port=?,smtp_sec=?,auth=?,oauth_client=?,smtp_user=? WHERE owner=?", *[d[k] for k in ("imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec", "auth", "oauth_client", "username")], i); self.s.run("UPDATE accounts SET username=? WHERE owner=? AND root!=''", d["username"], i)
             stored = True
@@ -216,7 +225,7 @@ class RuleDialog(QDialog):
 class Settings(QDialog):
     def __init__(self, main, page="Allgemein"):
         super().__init__(main); self.main, self.s = main, main.store; self.setWindowTitle("Einstellungen"); self.resize(900, 640); h = QHBoxLayout(); v = QVBoxLayout(self); v.addLayout(h, 1); self.nav = QListWidget(); self.nav.setFixedWidth(170); self.nav.setSpacing(4); h.addWidget(self.nav); self.st = QStackedWidget(); h.addWidget(self.st, 1)
-        for n, f in (("Allgemein", self.general), ("Ansicht", self.view), ("Menüband", self.ribbon), ("Symbolleiste", self.toolbar), ("Schreiben", self.writing), ("Rechtschreibung", self.spelling), ("Signaturen", self.signatures), ("Kalender", self.calendar), ("Kontakte und Aufgaben", self.people), ("Erinnerungen", self.reminding), ("Suchen", self.searching), ("Konten", self.accounts), ("KI-Assistent", lambda l: ui_ki.page(self, l)), ("Sortieren", lambda l: ui_sort.page(self, l)), ("Abwesenheit", self.away), ("Regeln", self.rules), ("QuickSteps", self.steps), ("Aufräumen", self.cleaning), ("Kategorien", self.cats), ("Vorlagen", self.templates), ("Blockiert", self.blocked), ("Daten", self.data), ("Hilfe", self.help)):
+        for n, f in (("Allgemein", self.general), ("Ansicht", self.view), ("Menüband", self.ribbon), ("Symbolleiste", self.toolbar), ("Schreiben", self.writing), ("Rechtschreibung", self.spelling), ("Signaturen", self.signatures), ("Kalender", self.calendar), ("Kontakte und Aufgaben", self.people), ("Erinnerungen", self.reminding), ("Suchen", self.searching), ("Konten", self.accounts), ("KI-Assistent", lambda l: ui_ki.page(self, l)), ("Sortieren", lambda l: ui_sort.page(self, l)), ("Abwesenheit", self.away), ("Regeln", self.rules), ("Verschlüsselung", lambda l: ui_smime.page(self, l)), ("QuickSteps", self.steps), ("Aufräumen", self.cleaning), ("Kategorien", self.cats), ("Vorlagen", self.templates), ("Blockiert", self.blocked), ("Daten", self.data), ("Hilfe", self.help)):
             w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(18, 10, 18, 10); l.addWidget(label(n, "h1")); f(l); sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QScrollArea.NoFrame); sc.setWidget(w); self.st.addWidget(sc); self.nav.addItem(n)
         self.nav.currentRowChanged.connect(self.st.setCurrentIndex); self.nav.setCurrentRow(next(i for i in range(self.nav.count()) if self.nav.item(i).text() == page)); c = QPushButton("Schließen"); c.clicked.connect(self.accept); r = QHBoxLayout(); r.addStretch(); r.addWidget(c); v.addLayout(r)
 
@@ -464,7 +473,10 @@ class Settings(QDialog):
         def rem():
             i = self.cur(w)
             n = i and self.s.one("SELECT COUNT(*) FROM accounts WHERE owner=?", i)[0]
-            if i and ask(self, "Konto entfernen", (f"Damit verschwinden auch {n} freigegebene(s) Postfach/Postfächer, die über dieses Konto geöffnet sind. " if n else "") + "Das Konto und die hier gespeicherten Kopien der Nachrichten entfernen? Auf dem Server bleibt alles erhalten. Noch nicht übertragene Änderungen und geplante Nachrichten gehen verloren.", "Entfernen", danger=True):
+            p = i and net.is_pop(self.s.one("SELECT * FROM accounts WHERE id=?", i))
+            if p and not ask(self, "POP3-Konto entfernen", "Achtung: Die Nachrichten dieses Kontos liegen auf diesem Rechner, manche vielleicht nur noch hier. Mit dem Konto werden sie alle gelöscht. Leg vorher eine Sicherung an oder verschiebe sie in die lokalen Ordner.", "Trotzdem weiter", danger=True):
+                return
+            if i and ask(self, "Konto entfernen", (f"Damit verschwinden auch {n} freigegebene(s) Postfach/Postfächer, die über dieses Konto geöffnet sind. " if n else "") + "Das Konto und die hier gespeicherten Kopien der Nachrichten entfernen? " + ("" if p else "Auf dem Server bleibt alles erhalten. ") + "Noch nicht übertragene Änderungen und geplante Nachrichten gehen verloren.", "Entfernen", danger=True):
                 self.main.engine.remove_account(i); fill(); self.main.mail.select_key(["unified"]); self.main.mail.refresh()
         w = self.listpage(l, [("Hinzufügen …", lambda: edit(True)), ("Freigegebenes Postfach …", shared), ("Bearbeiten …", edit), ("Nach oben", up), ("Entfernen …", rem)]); w.itemDoubleClicked.connect(lambda _: edit()); fill()
 

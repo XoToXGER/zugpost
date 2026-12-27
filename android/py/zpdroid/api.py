@@ -422,7 +422,7 @@ def folder_do(what, id=None, account=None, name="", parent=None):
     s = A.s; f = s.one("SELECT * FROM folders WHERE id=?", id) if id else None; aid = f["account_id"] if f else account; acc = s.one("SELECT * FROM accounts WHERE id=?", aid); name = name.strip().replace("/", "-")
 
     def path(full):
-        if acc["kind"] == "local":
+        if not s.remote(acc):
             return full
         d = s.get(f"delim-{aid}", "/"); return (acc["root"] + d if acc["root"] else "") + net.utf7_enc(full.replace("/", d))
     if what == "create":

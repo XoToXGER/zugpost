@@ -4,7 +4,7 @@ from PySide6.QtCore import QDateTime, QMimeData, QStringListModel, Qt, QTimer, Q
 from PySide6.QtGui import QAction, QColor, QImage, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import mailutil as mu, pgp, plat, ui_extra as X, ui_insert as I, ui_ribbon as R, ui_signature as G
+from . import mailutil as mu, pgp, plat, smime, ui_extra as X, ui_insert as I, ui_ribbon as R, ui_signature as G
 from .ui_common import *
 
 
@@ -88,8 +88,8 @@ class Compose(QMainWindow):
         self.addAction(action(self, "Senden", None, self.send, "Ctrl+Return")) if g("ctrl_enter", True) else s.setToolTip("Senden"); self.addAction(action(self, "Nur Text einfügen", None, self.paste_plain, "Ctrl+Shift+V"))
         tb.addAction(action(self, "Später senden", "clock", self.send_later)); tb.addSeparator()
         tb.addAction(action(self, "Datei anhängen", "attach", self.pick_files, "Ctrl+Shift+A")); tb.addAction(action(self, "Adressbuch", "people", lambda: X.AddressPicker(self).exec(), "Ctrl+Shift+B")); tb.addAction(action(self, "Rechtschreibung prüfen", "spell", self.check_spelling, "F7"))
-        self.a_sign = action(self, "Mit PGP signieren", "sign", lambda v: None, check=True); self.a_enc = action(self, "Mit PGP verschlüsseln", "lock", self.enc_toggled, check=True)
-        self.has_pgp = pgp.available()
+        self.a_sign = action(self, "Signieren", "sign", lambda v: None, check=True); self.a_enc = action(self, "Verschlüsseln", "lock", self.enc_toggled, check=True)
+        self.has_pgp = pgp.available() or bool(self.s.one("SELECT 1 FROM certs WHERE own=1"))
         if self.has_pgp:
             tb.addAction(self.a_sign); tb.addAction(self.a_enc)
         more = button("more", "Weitere Optionen"); more.setPopupMode(QToolButton.InstantPopup); m = QMenu(more); more.setMenu(m)
@@ -288,6 +288,14 @@ class Compose(QMainWindow):
         if ok and n.strip():
             self.s.insert("templates", name=n.strip(), subject=self.subj.text(), body=self.body.embed(self.body.toHtml()))
 
+    def method(self, addr, to=()):
+        """S/MIME, wenn ein eigenes Zertifikat da ist, sonst PGP. Mit beidem entscheidet die Einstellung; fehlt einem Empfänger das Zertifikat, geht PGP."""
+        if not smime.ready(self.s, addr):
+            return "pgp" if pgp.available() else "smime"
+        if not pgp.available():
+            return "smime"
+        w = self.s.get("crypt_method", "smime"); return "pgp" if w == "smime" and to and not all(smime.theirs(self.s, x) for x in to) and pgp.has_keys(to) else w
+
     def enc_toggled(self, on):
         if on:
             self.a_sign.setChecked(True)
@@ -344,11 +352,12 @@ class Compose(QMainWindow):
             if self.a_enc.isChecked():
                 if mu.split_addresses(self.bcc.text()):
                     tell(self, "Bcc und Verschlüsselung", "Bei verschlüsselten Nachrichten wären Bcc-Empfänger über ihre Schlüssel erkennbar. Bitte Bcc leeren.", True); return
-                raw = pgp.encrypt(msg, [x[1] for x in rc], a["email"], self.a_sign.isChecked())
+                to = [x[1] for x in rc]; sm = self.method(a["email"], to) == "smime"
+                raw = smime.encrypt(self.s, msg, to, a["email"], self.a_sign.isChecked()) if sm else pgp.encrypt(msg, to, a["email"], self.a_sign.isChecked())
             elif self.a_sign.isChecked():
-                raw = pgp.sign(msg, a["email"])
+                raw = smime.sign(self.s, msg, a["email"]) if self.method(a["email"]) == "smime" else pgp.sign(msg, a["email"])
         except Exception as e:
-            tell(self, "PGP", str(e), True); return
+            tell(self, "Signieren und Verschlüsseln", str(e), True); return
         now = int(time.time())
         self.s.insert("outbox", account_id=a["id"], raw=raw or msg.as_bytes(), sender=a["email"], rcpts=json.dumps(list(dict.fromkeys(x[1] for x in rc))), subject=self.subj.text(),
                       send_at=at or now + self.s.get("undo_seconds", 10), draft_id=self.draft_id, reply_to=self.reply_to, dsn=int(bool(self.opts.get("dsn"))))

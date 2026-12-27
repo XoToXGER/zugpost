@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel,
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, sorter, ui_extra as X, ui_insert as I, ui_ki as K, ui_sort as O
+from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, smime, sorter, ui_extra as X, ui_insert as I, ui_ki as K, ui_sort as O
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -54,6 +54,12 @@ class Browser(QTextBrowser):
         if url.scheme() == "data":
             return super().loadResource(t, url)
         return QByteArray()
+
+
+class SafeDocument(QTextDocument):
+    """Zum Drucken und für PDF: lädt nur Bilder, die in der Nachricht selbst stecken, nie Dateien oder Netzlaufwerke."""
+    def loadResource(self, t, url):
+        return super().loadResource(t, url) if url.scheme() == "data" else QByteArray()
 
 
 class HtmlView(QStackedWidget):
@@ -208,7 +214,7 @@ class Model(QAbstractTableModel):
         if r == Qt.DecorationRole and c == 1 and d["ai"] is not None:
             return icon("ai", K.color(d["ai"]))
         if r == Qt.ToolTipRole:
-            return f"{d['subject']}\n{d['sender']}\n{long_date(d['date'])}"
+            return plain_tip(f"{d['subject']}\n{d['sender']}\n{long_date(d['date'])}")
 
     @staticmethod
     def due(d):
@@ -479,24 +485,28 @@ class Reader(QWidget):
         r = self.s.one("SELECT * FROM messages WHERE id=?", mid)
         if not r:
             return self.clear()
-        self.end_preview(); raw = self.s.raw(mid); self.mid, self.m = mid, mu.parse(raw); self.c = c = content or mu.Content(self.m); self.reset_bars(); self.head.show()
+        self.end_preview(); raw = self.s.raw(mid); self.mid, self.m = mid, mu.parse(raw); sm = None if content or not smime.available() else smime.kind(self.m); self.c = c = content or mu.Content(self.m); self.reset_bars(); self.head.show()
         self.subj.setText(r["subject"] or "(kein Betreff)"); self.frm.setText(mu.formataddr_u((r["sender_name"], r["sender"])) + "   ·   " + long_date(r["date"]))
-        t = "An: " + mu.hdr(self.m, "To") + ("\nCc: " + mu.hdr(self.m, "Cc") if mu.hdr(self.m, "Cc") else ""); self.to.setText(t if len(t) < 400 else t[:400] + " …"); self.to.setToolTip(t if len(t) >= 400 else "")
+        t = "An: " + mu.hdr(self.m, "To") + ("\nCc: " + mu.hdr(self.m, "Cc") if mu.hdr(self.m, "Cc") else ""); self.to.setText(t if len(t) < 400 else t[:400] + " …"); self.to.setToolTip(plain_tip(t) if len(t) >= 400 else "")
         rep = mu.split_addresses(mu.hdr(self.m, "Reply-To"))
         if rep and rep[0][1].lower().split("@")[-1] != r["sender"].split("@")[-1]:
             self.bar(f"Antworten gehen an eine andere Adresse: {rep[0][1]}")
         if r["sender_name"] and re.search(r"\S+@\S+\.\w+", r["sender_name"]) and r["sender"] not in r["sender_name"].lower():
             self.bar(f"Vorsicht: Der angezeigte Name enthält eine andere Adresse. Tatsächlicher Absender: {r['sender']}", kind="badbar")
         if verdict:
-            self.bar(verdict[1], kind={"gut": "goodbar", "schlecht": "badbar"}.get(verdict[0], "bar"))
+            self.bar(verdict[1], [("Zertifikat vertrauen …", lambda: self.trust(verdict[2]))] if len(verdict) > 2 and verdict[2] else (), kind={"gut": "goodbar", "schlecht": "badbar"}.get(verdict[0], "bar"))
+        elif sm:
+            self.bar("S/MIME: wird geprüft …" if sm != "encrypted" else "S/MIME: wird entschlüsselt …"); background(self.s, lambda _: smime.open_mail(self.s, raw, r["sender"]), lambda o: self.mid == mid and self.smime_done(mid, o), lambda e: self.mid == mid and (self.reset_bars(), self.bar(str(e) if isinstance(e, pgp.PGPError) else "Die S/MIME-Daten sind nicht lesbar.", kind="badbar")))
         elif c.encrypted and pgp.available():
             self.bar("Diese Nachricht ist mit PGP verschlüsselt.", [("Entschlüsseln", self.decrypt)])
         elif c.signed and pgp.available():
             sender = r["sender"]
             background(self.s, lambda _: pgp.verify(raw, sender), lambda v: self.mid == mid and self.bar(v[1], kind={"gut": "goodbar", "schlecht": "badbar"}.get(v[0], "bar")))
-        allow = images or r["sender"] in self.s.get("image_senders", []) or self.s.get("remote_images", False)
+        allow = not c.secret and (images or r["sender"] in self.s.get("image_senders", []) or self.s.get("remote_images", False))
         html, ext = mu.render_html(c, allow, is_dark())
-        if ext and not allow:
+        if ext and c.secret:
+            self.bar("Externe Bilder bleiben bei verschlüsselten Nachrichten aus. Über sie könnte der entschlüsselte Text nach außen gelangen.")
+        elif ext and not allow:
             self.bar("Externe Bilder sind blockiert, damit Absender nicht sehen, ob du gelesen hast.", [("Bilder laden", lambda: self.show_message(mid, content, True, verdict)), ("Immer für diesen Absender", lambda: self.always_images(r["sender"]))])
         if c.calendar:
             self.invite()
@@ -523,7 +533,7 @@ class Reader(QWidget):
             w = self.att.takeAt(0).widget(); w and w.deleteLater()
         vis = c.visible_attachments(); self.attw.setVisible(bool(vis))
         for a in vis[:12]:
-            b = button("attach", a["name"], text=f"{a['name'][:34]}  {size_text(len(a['data']))}"); m = QMenu(b); k = I.kind(a); k and m.addAction("Vorschau", lambda a=a: self.preview(a)); m.addAction("Öffnen", lambda a=a: self.open_att(a)); m.addAction("Speichern unter …", lambda a=a: self.save_att(a))
+            b = button("attach", a["name"], text=f"{short_name(a['name'])}  {size_text(len(a['data']))}"); m = QMenu(b); k = I.kind(a); k and m.addAction("Vorschau", lambda a=a: self.preview(a)); m.addAction("Öffnen", lambda a=a: self.open_att(a)); m.addAction("Speichern unter …", lambda a=a: self.save_att(a))
             if a["type"] == "text/calendar" or a["name"].lower().endswith(".ics"):
                 m.addAction("In den Kalender übernehmen", lambda a=a: self.p.main.cal.import_text(a["data"].decode("utf-8", "replace")))
             if a["name"].lower().endswith(".vcf"):
@@ -546,8 +556,17 @@ class Reader(QWidget):
                 c = mu.Content(mu.parse(out))
             else:
                 c = mu.Content(mu.parse(b"")); c.text, c.html = out.decode("utf-8", "replace"), None
-            c.encrypted = None; self.show_message(mid, c, False, v or ("unklar", "Entschlüsselt. Die Nachricht ist nicht signiert, der Absender ist damit nicht belegt."))
+            c.encrypted = None; c.secret = True; self.show_message(mid, c, False, v or ("unklar", "Entschlüsselt. Die Nachricht ist nicht signiert, der Absender ist damit nicht belegt."))
         background(self.s, lambda _: pgp.decrypt(raw, r[0]), done, lambda e: tell(self, "Entschlüsseln", str(e), True))
+
+    def smime_done(self, mid, o):
+        c = mu.Content(mu.parse(o["raw"])); c.secret = o["encrypted"]; v = o["verdict"] or ("unklar", "Die Nachricht ist nicht signiert, der Absender ist damit nicht belegt.")
+        self.show_message(mid, c, False, (v[0], ("Verschlüsselt. " if o["encrypted"] else "") + v[1], o["fp"]))
+
+    def trust(self, fp):
+        r = self.s.one("SELECT * FROM certs WHERE fp=?", fp)
+        if r and ask(self, "Zertifikat vertrauen?", f"Name: {r['name']}\nAdresse: {r['email']}\nAusgestellt von: {r['issuer']}\nGültig bis: {'.'.join(reversed(r['until'].split('-')))}\n\nFingerabdruck (SHA-256):\n{' '.join(fp[i:i + 4] for i in range(0, 64, 4)).upper()}\n\nVergleiche den Fingerabdruck am besten am Telefon mit der Person. Danach gelten Mails mit diesem Zertifikat als geprüft, und du kannst der Person verschlüsselt schreiben.", "Vertrauen"):
+            smime.trust(self.s, fp); self.show_message(self.mid)
 
     def receipt(self, yes, again=True):
         mid = self.mid
@@ -584,7 +603,10 @@ class Reader(QWidget):
             return
         clash = cal.conflicts(e); st = {"ACCEPTED": "Du hast zugesagt.", "TENTATIVE": "Du hast mit Vorbehalt zugesagt.", "DECLINED": "Du hast abgelehnt."}.get(have["partstat"] if have else "", "")
         t = f"Einladung: {e['summary']}\n{when}" + (f"\nOrt: {e['location']}" if e["location"] else "") + (f"\nÜberschneidet sich mit: {', '.join(clash)}" if clash else "") + (f"\n{st}" if st else "")
-        self.bar(t, [("Zusagen", lambda: self.rsvp(evs, "ACCEPTED")), ("Vorbehalt", lambda: self.rsvp(evs, "TENTATIVE")), ("Ablehnen", lambda: self.rsvp(evs, "DECLINED"))] + ([("Andere Zeit …", lambda: self.propose(e))] if not e["rrule"] and not e["allday"] else []) if method == "REQUEST" else [("In den Kalender", lambda: cal.import_events(evs))])
+        self.bar(t, self.join(e) + [("Zusagen", lambda: self.rsvp(evs, "ACCEPTED")), ("Vorbehalt", lambda: self.rsvp(evs, "TENTATIVE")), ("Ablehnen", lambda: self.rsvp(evs, "DECLINED"))] + ([("Andere Zeit …", lambda: self.propose(e))] if not e["rrule"] and not e["allday"] else []) if method == "REQUEST" else self.join(e) + [("In den Kalender", lambda: cal.import_events(evs))])
+
+    def join(self, e):
+        u = ical.meeting(e); return [(u[0], lambda: QDesktopServices.openUrl(QUrl(u[1])))] if u else []
 
     def accept_counter(self, i, e):
         cal = self.p.main.cal; h = self.s.one("SELECT * FROM events WHERE id=?", i); a, b = cal.local_times(e); z = ical.zone(h["tz"]); f = lambda d: d.replace(tzinfo=ical.zone("")).astimezone(z).replace(tzinfo=None).isoformat()
@@ -633,13 +655,16 @@ class Reader(QWidget):
         if u.scheme() == "mailto":
             from urllib.parse import parse_qs, unquote
             q = parse_qs(u.query()); self.p.main.compose(to=unquote(u.path()), subject=(q.get("subject") or [""])[0], cc=(q.get("cc") or [""])[0]); return
+        why = mu.link_warning(self.c.html if self.c and self.p.s.get("link_check", True) else "", u.toString(QUrl.FullyEncoded))
+        if why and not ask(self, "Link öffnen?", f"{why}\n\nVollständige Adresse:\n{u.toString(QUrl.FullyEncoded)[:300]}", "Trotzdem öffnen", danger=True):
+            return
         QDesktopServices.openUrl(u)
 
-    RISKY = (".desktop", ".sh", ".py", ".exe", ".jar", ".appimage", ".run", ".js", ".bat", ".cmd", ".msi", ".scr", ".html", ".htm", ".svg", ".vbs", ".lnk", ".iso", ".pl", ".rb", ".deb", ".rpm", ".zst")
+    RISKY = (".desktop", ".sh", ".py", ".exe", ".jar", ".appimage", ".run", ".js", ".bat", ".cmd", ".msi", ".scr", ".html", ".htm", ".svg", ".vbs", ".lnk", ".iso", ".pl", ".rb", ".deb", ".rpm", ".zst", ".docm", ".dotm", ".xlsm", ".xltm", ".xlsb", ".xlam", ".xll", ".pptm", ".potm", ".ppsm", ".ppam", ".sldm", ".mht", ".mhtml", ".xhtml", ".xht", ".shtml", ".jnlp", ".php", ".flatpakref", ".flatpakrepo", ".snap", ".rdp", ".one", ".vhdx", ".img", ".ova")
 
     def open_att(self, a):
         n = a["name"]
-        if n.lower().endswith(self.RISKY + plat.RISKY) and not ask(self, "Anhang öffnen?", f"„{n}“ kann Programmcode enthalten. Öffne die Datei nur, wenn du sie erwartet hast.", "Trotzdem öffnen", danger=True):
+        if n.lower().rstrip(". ").endswith(self.RISKY + plat.RISKY) and not ask(self, "Anhang öffnen?", f"„{n}“ kann Programmcode enthalten. Öffne die Datei nur, wenn du sie erwartet hast.", "Trotzdem öffnen", danger=True):
             return
         import tempfile
         d = tempfile.mkdtemp(prefix="zugpost-"); self.p.main.tempdirs.append(d); f = os.path.join(d, n)
@@ -781,7 +806,7 @@ class MailPage(QWidget):
         for i in self.items():  # Hinweis beim Überfahren: Name, Anzahl, ungelesen
             k = i.data(0, Qt.UserRole); fs = [k[1]] if k[0] == "folder" else inb if k[0] == "unified" else []
             if fs:
-                a, b = (sum(x.get(f, 0) for f in fs) for x in (tot, cnt)); n = i.text(0).split("   ")[0]; i.setToolTip(0, f"{n}: {a} {'Mail' if a == 1 else 'Mails'}, {b} ungelesen"); i.setData(0, Qt.AccessibleTextRole, f"{n}, {b} ungelesen" if b else n)
+                a, b = (sum(x.get(f, 0) for f in fs) for x in (tot, cnt)); n = i.text(0).split("   ")[0]; i.setToolTip(0, plain_tip(f"{n}: {a} {'Mail' if a == 1 else 'Mails'}, {b} ungelesen")); i.setData(0, Qt.AccessibleTextRole, f"{n}, {b} ungelesen" if b else n)
         t.blockSignals(False); t.point(); self.unread = sum(cnt.get(i, 0) for i in inb)
         if cur:
             self.select_key(cur, quiet=True)
@@ -965,7 +990,7 @@ class MailPage(QWidget):
         m = self.current_id()
         if m:
             c = self.reader.c if self.reader.mid == m else None
-            if c is not None and c.encrypted is None and self.reader.m.get_content_type() == "multipart/encrypted":
+            if c is not None and c.encrypted is None and (self.reader.m.get_content_type() == "multipart/encrypted" or smime.available() and smime.kind(self.reader.m) in ("encrypted", "opaque")):
                 tell(self, "Verschlüsselte Nachricht", "Beim Antworten wird der entschlüsselte Text zitiert. Schalte im Schreibfenster die Verschlüsselung ein, wenn er vertraulich bleiben soll.")
             self.main.open_reply(m, mode, c)
 
@@ -1167,7 +1192,7 @@ class MailPage(QWidget):
         if self.reader.mid != self.current_id():
             self.reader.show_message(self.current_id())
         if QPrintDialog(p, self).exec():
-            d = QTextDocument(); d.setHtml(X.message_html(self.reader)); d.print_(p)
+            d = SafeDocument(); d.setHtml(X.message_html(self.reader)); d.print_(p)
 
     def export(self):
         ids = self.all_ids(); r = self.s.one("SELECT subject FROM messages WHERE id=?", ids[0]); n = mu.safe_name(re.sub(r'[:*?"<>|]', "_", r[0] or "Nachricht"))[:80]
@@ -1257,14 +1282,14 @@ class MailPage(QWidget):
     def server(self, aid, cmd, paths, done):
         from . import net
         a = self.s.one("SELECT * FROM accounts WHERE id=?", aid)
-        if a["kind"] == "local":
+        if not self.s.remote(a):
             done(None)
         else:
             background(self.s, lambda _: net.folder_command(self.s, a, cmd, *paths), done, lambda e: tell(self, "Ordner", net.friendly(e), True))
 
     def path_for(self, aid, name):
         from . import net
-        if self.s.one("SELECT kind FROM accounts WHERE id=?", aid)[0] == "local":
+        if not self.s.remote(self.s.one("SELECT * FROM accounts WHERE id=?", aid)):
             return name
         d = self.s.get(f"delim-{aid}", "/"); root = self.s.one("SELECT root FROM accounts WHERE id=?", aid)[0]
         return (root + d if root else "") + net.utf7_enc(name.replace("/", d))

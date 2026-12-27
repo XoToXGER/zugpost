@@ -1,10 +1,10 @@
 """IMAP-Abgleich, SMTP-Versand, Kontoerkennung und Zugangsdaten."""
-import base64, imaplib, json, re, smtplib, socket, ssl, threading, time, urllib.parse, urllib.request
+import base64, hashlib, imaplib, json, poplib, re, smtplib, socket, ssl, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta
 from email.utils import getaddresses
 from .mailutil import strip_bcc
 
-imaplib._MAXLINE = 20_000_000
+imaplib._MAXLINE = poplib._MAXLINE = 20_000_000
 TIMEOUT = 40
 SERVICE = "zugpost"
 _memory = {}
@@ -65,13 +65,21 @@ def secret_del(key):
         pass
 
 
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Eine gesicherte Adresse darf nicht auf eine ungesicherte umleiten: Dort könnte jemand die Antwort verändern."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://") and req.full_url.lower().startswith("https://"):
+            raise urllib.error.URLError("Die Umleitung führt zu einer ungesicherten Adresse.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def http(url, data=None, limit=10_000_000):
     if not url.startswith("https://") and not url.startswith("http://"):
         raise ValueError("Nur http- und https-Adressen sind erlaubt.")
     body = urllib.parse.urlencode(data).encode() if data else None
     r = urllib.request.Request(url, body, {"User-Agent": "Zugpost"})
     try:
-        with urllib.request.urlopen(r, timeout=20) as f:
+        with urllib.request.build_opener(SafeRedirect).open(r, timeout=20) as f:
             return f.read(limit)
     except urllib.error.HTTPError as e:
         if data is not None:
@@ -79,10 +87,14 @@ def http(url, data=None, limit=10_000_000):
         raise
 
 
-def discover(addr):
+PRE_IMAP = {p[0] for p in PRESETS.values()}
+POP = {"imap.gmail.com": "pop.gmail.com", "imap.gmx.net": "pop.gmx.net", "imap.web.de": "pop3.web.de", "secureimap.t-online.de": "securepop.t-online.de", "posteo.de": "posteo.de", "imap.mailbox.org": "pop3.mailbox.org", "imap.mail.yahoo.com": "pop.mail.yahoo.com"}
+
+
+def discover(addr, proto="imap"):
     dom = addr.rsplit("@", 1)[-1].lower()
     if dom in PRESETS:
-        return PRESETS[dom]
+        p = PRESETS[dom]; return p if proto == "imap" else (POP.get(p[0], ""), 995, "ssl") + p[3:]
     import xml.etree.ElementTree as ET
     for u in (f"https://autoconfig.{dom}/mail/config-v1.1.xml", f"https://autoconfig.thunderbird.net/v1.1/{dom}"):
         try:
@@ -90,7 +102,7 @@ def discover(addr):
             if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
                 continue
             root, res = ET.fromstring(raw), []
-            for tag, typ in (("incomingServer", "imap"), ("outgoingServer", "smtp")):
+            for tag, typ in (("incomingServer", proto), ("outgoingServer", "smtp")):
                 best = None
                 for s in root.iter(tag):
                     st = (s.findtext("socketType") or "").upper()
@@ -100,7 +112,7 @@ def discover(addr):
             return tuple(res)
         except Exception:
             continue
-    return (f"imap.{dom}", 993, "ssl", f"smtp.{dom}", 465, "ssl")
+    return (f"imap.{dom}", 993, "ssl", f"smtp.{dom}", 465, "ssl") if proto == "imap" else (f"pop.{dom}", 995, "ssl", f"smtp.{dom}", 465, "ssl")
 
 
 # --- Microsoft-Anmeldung (Gerätecode) ------------------------------------
@@ -331,6 +343,95 @@ def shared_find(acc, email, login=""):
     raise AuthError(f"Der Server zeigt kein für dich freigegebenes Postfach „{email}“." + (" Freigegeben sind: " + ", ".join(sorted(roots)) + "." if roots else " Hat die IT dir das Recht schon gegeben? Falls sie dir einen besonderen Anmeldenamen genannt hat, trage ihn unten ein."))
 
 
+# --- POP3 ----------------------------------------------------------------
+is_pop = lambda a: dict(a).get("proto") == "pop3"
+LOCAL = (("Posteingang", "inbox"), ("Entwürfe", "drafts"), ("Gesendet", "sent"), ("Archiv", "archive"), ("Junk", "junk"), ("Papierkorb", "trash"))
+
+
+def pop_connect(acc):
+    h, p, sec = acc["imap_host"], int(acc["imap_port"]), acc["imap_sec"]
+    if sec == "ssl":
+        c = poplib.POP3_SSL(h, p, context=tls(), timeout=TIMEOUT)
+    else:
+        c = poplib.POP3(h, p, timeout=TIMEOUT)
+        try:
+            if sec == "starttls":
+                c.stls(tls())
+            elif h not in ("localhost", "127.0.0.1", "::1"):
+                raise AuthError("Unverschlüsselte Verbindungen sind nur zum eigenen Rechner erlaubt.")
+        except poplib.error_proto as e:
+            c.close(); raise AuthError("Der Server bietet keine verschlüsselte Verbindung an.") from e
+        except BaseException:
+            c.close(); raise
+    try:
+        c.user(acc["username"]); c.pass_(password(acc))
+    except poplib.error_proto as e:
+        c.close(); t = (e.args[0].decode("utf-8", "replace") if e.args and isinstance(e.args[0], bytes) else str(e)).removeprefix("-ERR").strip()[:200]
+        if re.search(r"(?i)in-use|locked|lock busy", t):
+            raise TimeoutError("Postfach gerade belegt") from e
+        raise AuthError(f"Anmeldung abgelehnt: {t}" if t else "Anmeldung abgelehnt.") from e
+    except BaseException:
+        c.close(); raise
+    return c
+
+
+class PopSyncer:
+    """Holt neue Nachrichten in den lokalen Posteingang. Gelöscht wird auf dem Server nur, was sicher hier liegt und nur, wenn es so eingestellt ist (pop_keep: -1 nie, 0 sofort, sonst nach Tagen)."""
+    def __init__(self, store, acc, progress, on_new, stop):
+        self.s, self.acc, self.progress, self.on_new, self.stop = store, acc, progress, on_new, stop
+
+    def run(self):
+        s, a = self.s, self.acc; i = a["id"]; pop_folders(s, i); box = s.folder_by_role(i, "inbox"); self.progress(f"{a['name']}: Posteingang"); c = pop_connect(a); new = []
+        try:
+            here = self.listing(c); known = {r["uidl"]: r for r in s.all("SELECT * FROM pop WHERE account_id=?", i)}; first = not s.get(f"pop-{i}")
+            todo = sorted(((n, u) for u, n in here.items() if u not in known), reverse=first); cut = time.time() - a["sync_days"] * 86400 if first and a["sync_days"] else 0; old = 0; ids = 0
+            for k, (n, u) in enumerate(todo):
+                if self.stop.is_set():
+                    return new
+                self.progress(f"{a['name']}: Posteingang ({k + 1} von {len(todo)})")
+                if cut and (old >= 20 or self.before(c, n, cut)):  # beim ersten Mal nur den gewählten Zeitraum; Älteres bleibt unberührt auf dem Server
+                    old += 1; s.run("INSERT OR IGNORE INTO pop(account_id,uidl) VALUES(?,?)", i, u); continue
+                old = 0; raw = b"\r\n".join(c.retr(n)[1]) + b"\r\n"; mid, _ = s.add_message(box["id"], raw, None, date=int(time.time())); s.run("INSERT OR REPLACE INTO pop(account_id,uidl,loaded) VALUES(?,?,?)", i, u, int(time.time())); ids += 1
+                first or new.append(mid)
+                if ids % 15 == 0:
+                    self.on_new(box["id"])
+            ids and self.on_new(box["id"]); s.set(f"pop-{i}", True)
+            if a["pop_keep"] >= 0:
+                for r in s.all("SELECT * FROM pop WHERE account_id=? AND loaded>0 AND loaded<=?", i, int(time.time()) - a["pop_keep"] * 86400):
+                    r["uidl"] in here and c.dele(here[r["uidl"]])
+            try:
+                c.quit()  # erst jetzt löscht der Server wirklich
+            except (poplib.error_proto, OSError):
+                pass  # nichts gelöscht, beim nächsten Abruf noch einmal
+            if here:
+                [s.run("DELETE FROM pop WHERE account_id=? AND uidl=?", i, u) for u, r in known.items() if u not in here and r["loaded"] < time.time() - 60 * 86400]
+        finally:
+            c.close()
+        return new
+
+    def listing(self, c):
+        """{Kennung: Nummer}. Ohne UIDL dient ein Fingerabdruck der Kopfzeilen als Kennung."""
+        try:
+            out = {}
+            for l in c.uidl()[1]:
+                n, _, u = l.decode("ascii", "replace").partition(" "); out[u.strip()] = int(n)
+            return out
+        except poplib.error_proto:
+            return {"h:" + hashlib.sha256(b"\n".join(c.top(n, 0)[1])).hexdigest(): n for n in range(1, c.stat()[0] + 1)}
+
+    def before(self, c, n, cut):
+        from . import mailutil as mu
+        try:
+            m = mu.parse(b"\r\n".join(c.top(n, 0)[1])); d = mu.hdr(m, "Received").rpartition(";")[2] or mu.hdr(m, "Date"); return mu.parsedate_to_datetime(d.strip()).timestamp() < cut
+        except (poplib.error_proto, ValueError, TypeError, OverflowError):
+            return False
+
+
+def pop_folders(store, aid):
+    for n, r in LOCAL:
+        store.folder_by_role(aid, r) or store.run("INSERT OR IGNORE INTO folders(account_id,path,name,role) VALUES(?,?,?,?)", aid, n, n, r)
+
+
 class Syncer:
     def __init__(self, store, acc, progress=lambda s: None, on_new=lambda ids: None, stop=None):
         self.s, self.acc, self.progress, self.on_new = store, acc, progress, on_new
@@ -338,6 +439,8 @@ class Syncer:
         self.new_inbox = []
 
     def run(self, inbox_only=False):
+        if is_pop(self.acc):
+            return PopSyncer(self.s, self.acc, self.progress, self.on_new, self.stop).run()
         self.c = imap_connect(self.acc)
         try:
             self.push()
@@ -643,7 +746,7 @@ class Idler(threading.Thread):
 
 def folder_command(store, acc, cmd, *paths):
     """create / rename / delete auf dem Server ausführen (Pfade in Anzeigeform mit / als Trenner)."""
-    if acc["kind"] == "local":
+    if acc["kind"] == "local" or is_pop(acc):
         return
     c = imap_connect(acc)
     try:
@@ -712,6 +815,8 @@ def friendly(e):
         return "Server nicht gefunden. Ist die Adresse richtig und besteht eine Internetverbindung?"
     if isinstance(e, (TimeoutError, ConnectionError)):
         return "Der Server antwortet nicht."
+    if isinstance(e, poplib.error_proto):
+        return "Der POP3-Server meldet einen Fehler: " + (e.args[0].decode("utf-8", "replace") if e.args and isinstance(e.args[0], bytes) else str(e))[:200]
     if isinstance(e, smtplib.SMTPResponseException) and re.search(r"(?i)SendAsDenied|permissions? to send as|5\.7\.60", str(e.smtp_error)):
         return "Der Server erlaubt dir nicht, unter dieser Adresse zu senden. Für ein freigegebenes Postfach brauchst du dort das Recht „Senden als“."
     if isinstance(e, smtplib.SMTPRecipientsRefused):

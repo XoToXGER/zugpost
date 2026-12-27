@@ -143,6 +143,35 @@ class T(unittest.TestCase):
     def test_7_reminder(self):
         n = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=5); i = self.s.insert("events", calendar_id=1, uid="r", summary="Bald", start=n.isoformat(), end=(n + timedelta(hours=1)).isoformat(), tz="Europe/Berlin", reminder=15); got = []; self.w.engine.reminder.disconnect(); self.w.engine.reminder.connect(got.append); self.w.engine.minute(); self.w.engine.minute(); self.assertEqual(len(got), 1); self.s.run("DELETE FROM events WHERE id=?", i)
 
+    def test_smime_und_pop(self):
+        """Signieren, lesen, bestätigen, verschlüsselt antworten; POP3-Konto anlegen; verdächtige Links"""
+        from unittest import mock
+        from PySide6.QtCore import QUrl
+        from zugpost import smime, ui_settings, ui_smime
+        from zugpost.ui_common import pick
+        from tests.test_pop import Pop
+        from tests.test_smime import issue, p12
+        w, s = self.w, self.s; ca = issue("Testaussteller", is_ca=True); me = issue("Uli", "u@example.org", ca); ana = issue("Ana", "ana@example.org", ca); d2 = Store(tempfile.mkdtemp()); smime.import_own(d2, p12(*ana, [ca[1]]), "test"); smime.import_other(d2, smime.x_pem(me[1])); smime.import_own(s, p12(*me, [ca[1]]), "test"); fid = s.folder_by_role(self.a, "inbox")["id"]
+        mk = lambda t, **k: mu.build(("Ana", "ana@example.org"), [("Uli", "u@example.org")], [], [], t, "Geheimer Text", "<p>Geheimer Text</p><img src='https://t.er/x.png'>", **k)
+        i, _ = s.add_message(fid, smime.sign(d2, mk("Signiert"), "ana@example.org")); r = w.mail.reader; bars = lambda: " ".join(x.text() for x in r.findChildren(ui_mail.QLabel) if x.isVisibleTo(r)); r.show_message(i); self.assertTrue(until(lambda: "kennt dein System aber nicht" in bars()), bars())
+        with mock.patch.object(ui_mail, "ask", lambda *a, **k: True):
+            r.trust(smime.fingerprint(ana[1]))
+        self.assertTrue(until(lambda: "Signatur gültig: Ana" in bars()), bars()); s.set("image_senders", ["ana@example.org"])
+        i, _ = s.add_message(fid, smime.encrypt(d2, mk("Verschlüsselt"), ["u@example.org"], "ana@example.org", True)); r.show_message(i); self.assertTrue(until(lambda: "Verschlüsselt. Signatur gültig" in bars()), bars()); self.assertIn("Externe Bilder bleiben", bars()); self.assertIn("Geheimer Text", r.view.html); w.open_reply(i, "reply", r.c); x = list(w.composers)[-1]; self.assertTrue(x.a_enc.isChecked()); self.assertIn("Geheimer Text", x.body.toPlainText()); x.sent = True; x.close(); s.set("image_senders", [])
+        c = ui_compose.Compose(w, self.a, "ana@example.org", subject="Antwort"); c.show(); c.body.setPlainText("Streng vertraulich"); self.assertTrue(c.has_pgp); self.assertEqual(c.method("u@example.org", ["ana@example.org"]), "smime"); c.a_enc.setChecked(True); n = len(H.got); c.send(); self.assertTrue(until(lambda: len(H.got) > n)); raw = H.got[-1].content; self.assertNotIn(b"Streng", raw)
+        o = smime.open_mail(d2, raw, "u@example.org", [ca[1]]); self.assertEqual(o["verdict"][0], "gut"); self.assertIn("Streng vertraulich", mu.Content(mu.parse(o["raw"])).text)
+        ds = ui_settings.Settings(w, "Verschlüsselung"); ds.show(); self.assertIn("u@example.org", " ".join(x.item(k).text() for x in ds.findChildren(ui_smime.QListWidget) for k in range(x.count()))); ds.close()
+        # verdächtiger Link
+        i, _ = s.add_message(fid, mu.build(("X", "x@x.de"), [("U", "u@example.org")], [], [], "Link", "x", "<a href='https://boese.example/'>www.bank.de</a>").as_bytes()); r.show_message(i); asked, opened = [], []
+        with mock.patch.object(ui_mail, "ask", lambda *a, **k: asked.append(a[2]) or False), mock.patch.object(ui_mail.QDesktopServices, "openUrl", opened.append):
+            r.open_link(QUrl("https://boese.example/")); self.assertIn("www.bank.de".removeprefix("www."), asked[0]); self.assertEqual(opened, []); r.open_link(QUrl("https://andere.example/")); self.assertEqual(len(opened), 1)
+        # POP3-Konto
+        t = mock.patch.object(ui_settings, "tell", lambda *a, **k: None); t.start(); self.addCleanup(t.stop); p = Pop(); p.add("Aus POP3"); d = ui_settings.AccountDialog(w); d.show(); d.w["email"].setText("p@gmx.de"); self.assertEqual(d.srv["imap"][0].text(), "imap.gmx.net"); pick(d.proto, "pop3"); self.assertEqual((d.srv["imap"][0].text(), d.srv["imap"][1].value()), ("pop.gmx.net", 995)); pick(d.proto, "imap"); self.assertEqual(d.srv["imap"][0].text(), "imap.gmx.net"); pick(d.proto, "pop3")
+        d.w["email"].setText("p@test.example"); d.pw.setText("geheim"); a = s.one("SELECT * FROM accounts WHERE id=?", self.a)
+        for k, (h, port) in {"imap": ("127.0.0.1", p.port), "smtp": (a["smtp_host"], a["smtp_port"])}.items():
+            d.srv[k][0].setText(h); d.srv[k][1].setValue(port); pick(d.srv[k][2], "none")
+        self.assertTrue(d.keepon.isVisible()); d.accept(); self.assertTrue(until(lambda: s.one("SELECT 1 FROM accounts WHERE proto='pop3'")), d.msg.text()); i = s.one("SELECT id FROM accounts WHERE proto='pop3'")[0]; w.engine.sync(); self.assertTrue(until(lambda: s.one("SELECT 1 FROM messages WHERE subject='Aus POP3'"))); self.assertTrue(until(lambda: i not in w.engine.run)); w.mail.refresh(); QTest.qWait(200); self.assertNotIn(i, w.engine.idlers); w.engine.remove_account(i); self.assertIsNone(s.one("SELECT 1 FROM pop WHERE account_id=?", i)); w.mail.refresh(); d2.close(); s.run("DELETE FROM certs")
+
 
 if __name__ == "__main__":
     unittest.main()

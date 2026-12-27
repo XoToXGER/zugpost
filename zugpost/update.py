@@ -1,9 +1,11 @@
 """Neue Versionen suchen, laden, prüfen und installieren. Quelle ist nur die eigene Ablage auf GitHub."""
-import hashlib, json, os, platform, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, json, os, platform, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from . import VERSION, net, plat
 
 REPO = "XoToXGER/zugpost-updates"; API = f"https://api.github.com/repos/{REPO}/releases/latest"; PAGE = f"https://github.com/{REPO}/releases/latest"; FILES = f"https://github.com/{REPO}/releases/download/"; LIMIT = 600_000_000
+KEY = "qu3GaKKFQfjxQyQF5ogrRcJ4e5HVPbhe+q41u9w65HY="  # öffentlicher Teil des Update-Schlüssels (Ed25519); der geheime liegt nur beim Herausgeber
+SIGN, MARK = "-Signatur.json", b"zugpost-update-1\n"
 
 
 class Problem(Exception):
@@ -46,6 +48,30 @@ def suffix():
     return "-any.pkg.tar.zst"
 
 
+def signed(blob, version):
+    """Verzeichnis der Dateien aus der Signaturdatei, wenn sie vom Herausgeber stammt und zu genau dieser Version gehört"""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        j = json.loads(blob); t = j["inhalt"].encode(); Ed25519PublicKey.from_public_bytes(base64.b64decode(KEY)).verify(base64.b64decode(j["signatur"]), MARK + t); m = json.loads(t)
+        if number(m["version"]) != version or not isinstance(m["dateien"], dict):
+            raise ValueError
+        return m["dateien"]
+    except (InvalidSignature, ValueError, KeyError, TypeError, AttributeError):
+        raise Problem("Dieses Update trägt keine gültige Signatur des Herausgebers. Es wird nicht installiert.") from None
+
+
+def signature(assets, version):
+    a = next((a for a in assets if str(a.get("name", "")).endswith(SIGN) and str(a.get("browser_download_url", "")).startswith(FILES)), None)
+    if not a:
+        raise Problem("Bei diesem Update fehlt die Signatur des Herausgebers. Es wird nicht installiert.")
+    try:
+        with fetch(a["browser_download_url"]) as f:
+            return signed(f.read(100_000), version)
+    except OSError as e:
+        raise Problem("Die Signatur des Updates lässt sich nicht laden. Versuch es später noch einmal.") from e
+
+
 def check():
     """None, wenn alles aktuell ist, sonst {version, notes, name, url, size, sha}"""
     try:
@@ -61,8 +87,11 @@ def check():
     end = suffix(); a = next((a for a in j.get("assets") or [] if end and re.fullmatch(r"[\w.-]+", a.get("name", "")) and a["name"].endswith(end)), None); out = dict(version=".".join(map(str, v)), notes=str(j.get("body") or "")[:20000], name=None)
     if a:
         d = re.fullmatch(r"sha256:([0-9a-f]{64})", a.get("digest") or ""); url = a.get("browser_download_url", "")
-        if d and url.startswith(FILES) and 0 < a.get("size", 0) < LIMIT:
-            out.update(name=a["name"], url=url, size=a["size"], sha=d[1])
+        if url.startswith(FILES) and 0 < a.get("size", 0) < LIMIT:
+            f = signature(j["assets"], v).get(a["name"])
+            if not isinstance(f, dict) or f.get("groesse") != a["size"] or not re.fullmatch("[0-9a-f]{64}", str(f.get("sha256"))) or d and d[1] != f["sha256"]:
+                raise Problem("Die Datei passt nicht zur Signatur des Herausgebers. Sie wird nicht installiert.")
+            out.update(name=a["name"], url=url, size=a["size"], sha=f["sha256"])
     return out
 
 

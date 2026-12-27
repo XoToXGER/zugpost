@@ -94,6 +94,8 @@ class Motor:
         """Dauerverbindungen nur, wenn „Sofort“ gewählt ist und der Hintergrunddienst läuft."""
         on = self.s.get("fetch", "push") == "push" and not self.offline and not self.stop.is_set(); want = {}
         for a in self.accounts() if on else ():
+            if net.is_pop(a):
+                continue
             f = self.s.folder_by_role(a["id"], "inbox")
             if f:
                 want[a["id"]] = dict(a, inbox=f["path"])
@@ -225,7 +227,7 @@ class Motor:
         self.s.run("DELETE FROM outbox WHERE account_id=?", i); self.s.run("DELETE FROM ops WHERE account_id=?", i)
         for r in self.s.all("SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.account_id=?", i):
             self.s.drop_message(r[0])
-        self.s.run("DELETE FROM folders WHERE account_id=?", i); self.s.run("DELETE FROM accounts WHERE id=?", i); net.secret_del(f"pw-{i}"); net.secret_del(f"oauth-{i}"); self.state.pop(i, None)
+        self.s.run("DELETE FROM folders WHERE account_id=?", i); self.s.run("DELETE FROM accounts WHERE id=?", i); self.s.run("DELETE FROM pop WHERE account_id=?", i); self.s.run("DELETE FROM settings WHERE key=?", f"pop-{i}"); net.secret_del(f"pw-{i}"); net.secret_del(f"oauth-{i}"); self.state.pop(i, None)
 
     def shutdown(self, wait=10):
         self.stop.set(); self.kick.set(); self.idle(); t = getattr(self, "timer", None); t and t.cancel(); end = time.time() + wait

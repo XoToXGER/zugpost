@@ -46,7 +46,7 @@ def called(text, ns):
 
 HEAD = re.compile(r"(?im)^\W{0,4}(Von|From)\W{0,3}: .+\n(?:.*\n){0,3}?\W{0,4}(Gesendet|Datum|Sent|Date|An|To)\W{0,3}: ")
 CUT = re.compile(r"(?im)^\s*[-_]{3,} ?(Ursprüngliche|Weitergeleitete|Original|Forwarded).*$|^\s*_{20,}\s*$")
-SAID = re.compile(r"(?im)^[ \t]*(?=\S)(?:Am|On|Le|\d|.*<\S+@)[^\n]*(?:\n[^\n>]{1,120})?\b(?:schrieb|wrote)\b[^\n]*:[ \t]*$")
+SAID = re.compile(r"(?im)^[ \t]*(?=\S)(?:Am|On|Le|\d|[^\n<]{0,200}<[^\s<>]{1,200}@)[^\n]{0,400}(?:\n[^\n>]{1,120})?\b(?:schrieb|wrote)\b[^\n]{0,400}:[ \t]*$")
 
 
 def parts(c):

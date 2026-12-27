@@ -1,3 +1,25 @@
+## 0.16.0 (27.12.2026)
+
+### Neu
+
+- Signierte Updates: Zugpost installiert nur noch Dateien, die vom Herausgeber unterschrieben sind.
+- S/MIME: Mails mit Zertifikat unterschreiben, prüfen, ver- und entschlüsseln (Einstellungen > Verschlüsselung).
+- POP3: beim Hinzufügen eines Kontos wählbar. Nachrichten bleiben auf dem Server, solange du nichts anderes einstellst.
+- „Beitreten“ für Teams, Zoom, Google Meet und Webex: in Terminen, Einladungen und Erinnerungen.
+- Warnung bei Links, die woanders hinführen, als im Text steht.
+- Das Häkchen „Beim Start nicht mehr nach Updates suchen“ erscheint auch, wenn du selbst nach Updates suchst.
+
+### Behoben
+
+- Sicherheit: Absichtlich kaputte Mails konnten Zugpost einfrieren oder den Speicher füllen und so den Abruf aufhalten.
+- Sicherheit: Bei signierten Mails konnte ein angehängter, nicht unterschriebener Text als geprüft erscheinen.
+- Sicherheit: Mails konnten beim Öffnen heimlich Verbindung zu fremden Servern aufnehmen, trotz blockierter Bilder.
+- Sicherheit: Beim Drucken, bei „Als PDF speichern“ und in Kurzhinweisen konnten Mails auf Dateien und Netzlaufwerke zugreifen.
+- Sicherheit: Entschlüsselte Mails laden nie Bilder aus dem Netz nach. Darüber hätte ihr Inhalt nach außen gelangen können.
+- Lange Dateinamen von Anhängen verbargen ihre Endung. Gewarnt wird jetzt auch bei Office-Dateien mit Makros und weiteren riskanten Arten.
+- Beim Senden signierter Mails konnten lange Kopfzeilen neu umbrochen und die Signatur dadurch ungültig werden.
+- Formulare in Mails verschwanden mitsamt ihrem Text.
+
 ## 0.15.0 (27.12.2026)
 
 ### Neu

@@ -360,3 +360,13 @@ def write_vcf(contacts):
             L.append("BDAY:" + c["birthday"])
         L.append("END:VCARD")
     return "\r\n".join(fold(x) for x in L) + "\r\n"
+
+
+MEET = re.compile(r"""https://(?:teams\.microsoft\.com/(?:l/meetup-join|meet)/|teams\.live\.com/meet/|(?:[a-z0-9-]+\.)?zoom\.us/(?:j|my|w|s)/|meet\.google\.com/[a-z]{3}-|(?:[a-z0-9-]+\.)?webex\.com/(?:meet|[a-z0-9.-]+/j\.php|wbxmjs|join))[^\s"'<>\\)\]]*""", re.I)
+
+
+def meeting(e):
+    """(Beschriftung, Adresse) des Links zur Online-Besprechung oder None. Nur die Adressen bekannter Dienste zählen."""
+    m = MEET.search(e["location"] or "") or MEET.search((e["description"] or "").replace("&amp;", "&"))
+    if m:
+        u = m[0].rstrip(".,;"); h = u.split("/")[2].lower(); return ("Teams" if "teams." in h else "Zoom" if h.endswith("zoom.us") else "Google-Meet" if h.endswith("google.com") else "Webex") + "-Besprechung beitreten", u

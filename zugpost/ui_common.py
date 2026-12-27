@@ -220,3 +220,14 @@ def day_group(ts):
 
 def size_text(n):
     return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1048576 else f"{n / 1048576:.1f} MB".replace(".", ",")
+
+
+def plain_tip(t):
+    """Kurzhinweise deuten Text sonst als HTML; Betreffzeilen und Termine sind fremder Text."""
+    import html
+    return "<p style='white-space:pre-wrap'>" + html.escape(t) + "</p>" if t else ""
+
+
+def short_name(n, k=36):
+    """Dateinamen in der Mitte kürzen, damit die Endung immer sichtbar bleibt"""
+    return n if len(n) <= k else n[:k - 15] + " … " + n[-12:]

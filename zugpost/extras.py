@@ -5,13 +5,15 @@ from email.utils import format_datetime, parsedate_to_datetime
 from . import mailutil as mu, plat
 
 COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"),
-           ("accounts", "owner", "INT DEFAULT 0"), ("accounts", "root", "TEXT DEFAULT ''"), ("accounts", "smtp_user", "TEXT DEFAULT ''"), ("accounts", "behalf", "INT DEFAULT 0"))  # freigegebene Postfächer: Zugang über das Konto „owner“
+           ("accounts", "owner", "INT DEFAULT 0"), ("accounts", "root", "TEXT DEFAULT ''"), ("accounts", "smtp_user", "TEXT DEFAULT ''"), ("accounts", "behalf", "INT DEFAULT 0"),
+           ("accounts", "proto", "TEXT DEFAULT 'imap'"), ("accounts", "pop_keep", "INT DEFAULT -1"))  # freigegebene Postfächer: Zugang über das Konto „owner“
 
 
 def migrate(store):
     store.db.execute("CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY, name TEXT, url TEXT, folder_id INT, seen TEXT DEFAULT '[]', error TEXT DEFAULT '')")
     store.db.execute("CREATE TABLE IF NOT EXISTS hints(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, msgid TEXT DEFAULT '', status TEXT DEFAULT 'wait', rel TEXT DEFAULT '', prio INT DEFAULT 0, title TEXT DEFAULT '', due TEXT DEFAULT '', why TEXT DEFAULT '', task_id INT, tries INT DEFAULT 0, error TEXT DEFAULT '', made INT DEFAULT 0)"); store.db.execute("CREATE INDEX IF NOT EXISTS h_msgid ON hints(msgid)")  # KI-Vorschläge
-    from . import sorter; sorter.migrate(store)
+    from . import smime, sorter; sorter.migrate(store); smime.migrate(store)
+    store.db.execute("CREATE TABLE IF NOT EXISTS pop(account_id INT, uidl TEXT, loaded INT DEFAULT 0, PRIMARY KEY(account_id,uidl))")
     for t, c, d in COLUMNS:
         if c not in [r[1] for r in store.all(f"PRAGMA table_info({t})")]:
             store.run(f"ALTER TABLE {t} ADD COLUMN {c} {d}")

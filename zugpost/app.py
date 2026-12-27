@@ -40,7 +40,7 @@ class Engine(QObject):
     # Neue Mails sofort
     def idle(self):
         """Dauerverbindungen passend zu Konten und Einstellungen starten oder beenden."""
-        on = self.s.get("idle", True) and not self.offline and not self.stop.is_set(); want = {a["id"]: dict(a, inbox=f["path"]) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND enabled=1") if (f := self.s.folder_by_role(a["id"], "inbox"))} if on else {}
+        on = self.s.get("idle", True) and not self.offline and not self.stop.is_set(); want = {a["id"]: dict(a, inbox=f["path"]) for a in self.s.all("SELECT * FROM accounts WHERE kind='imap' AND proto!='pop3' AND enabled=1") if (f := self.s.folder_by_role(a["id"], "inbox"))} if on else {}
         for i, d in list(self.idlers.items()):
             if want.get(i) != d.acc:
                 d.end(); del self.idlers[i]
@@ -137,7 +137,7 @@ class Engine(QObject):
         self.s.run("DELETE FROM outbox WHERE account_id=?", i); self.s.run("DELETE FROM ops WHERE account_id=?", i)
         for r in self.s.all("SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.account_id=?", i):
             self.s.drop_message(r[0])
-        self.s.run("DELETE FROM folders WHERE account_id=?", i); self.s.run("DELETE FROM accounts WHERE id=?", i); net.secret_del(f"pw-{i}"); net.secret_del(f"oauth-{i}")
+        self.s.run("DELETE FROM folders WHERE account_id=?", i); self.s.run("DELETE FROM accounts WHERE id=?", i); self.s.run("DELETE FROM pop WHERE account_id=?", i); self.s.run("DELETE FROM settings WHERE key=?", f"pop-{i}"); net.secret_del(f"pw-{i}"); net.secret_del(f"oauth-{i}")
 
     def outbox(self):
         if self.offline or self.sending or self.stop.is_set() or not (self.force or self.s.get("send_now", True)):
@@ -178,7 +178,7 @@ class Engine(QObject):
             for a, b, _ in ical.expand(e, now - timedelta(minutes=5), now + timedelta(minutes=e["reminder"] + 1)):
                 t = int(a.timestamp())
                 if a - timedelta(minutes=e["reminder"]) <= now and t > (e["reminded"] or 0) and a > now - timedelta(minutes=5):
-                    self.s.update("events", e["id"], reminded=t); due.append((e["summary"], a, bool(e["allday"]), e["location"], b))
+                    self.s.update("events", e["id"], reminded=t); due.append((e["summary"], a, bool(e["allday"]), e["location"], b, ical.meeting(e)))
         for m in self.s.all("SELECT id,subject,due,remind FROM messages WHERE remind>0 AND remind<=? AND flagged=1 AND deleted=0", int(time.time())):
             self.s.update("messages", m["id"], remind=0); d = datetime.fromisoformat(m["due"]) if m["due"] else datetime.fromtimestamp(m["remind"]); due.append(("Nachverfolgung: " + (m["subject"] or "(kein Betreff)"), d, bool(m["due"]), "", d + timedelta(days=1)))
         if self.s.get("task_remind", False) and now.hour >= self.s.get("task_hour", 9):
@@ -445,7 +445,9 @@ class Main(QMainWindow):
         self.composers.add(w); self.last_window = w; w.show(); w.raise_(); w.activateWindow()
 
     def open_reply(self, mid, mode, c=None):
-        self.opened(reply_window(self, mid, mode, c))
+        w = reply_window(self, mid, mode, c); self.opened(w)
+        if getattr(c, "secret", False) and w.has_pgp:  # vertraulicher Text soll nicht aus Versehen offen zurückgehen
+            w.a_enc.setChecked(True); self.say("Die Antwort wird verschlüsselt, weil die Nachricht es auch war.")
 
     def address_book(self):
         if not self.store.get("autocomplete", True):
@@ -491,14 +493,16 @@ class Main(QMainWindow):
         if not o:
             self.say("Zu spät: Die Nachricht ist schon unterwegs."); return
         raw = bytes(o["raw"]); m = mu.parse(raw); c = mu.Content(m)
-        if c.encrypted or c.signed:
-            tell(self, "Nachricht zurückgeholt", "Die Nachricht wurde nicht gesendet. Signierte oder verschlüsselte Nachrichten öffnen sich ohne die PGP-Optionen; bitte vor dem Senden neu wählen.")
-        if c.encrypted and o["draft_id"] and self.store.one("SELECT 1 FROM messages WHERE id=?", o["draft_id"]):
+        from . import smime
+        sm = smime.available() and smime.kind(m) == "encrypted"
+        if c.encrypted or c.signed or sm:
+            tell(self, "Nachricht zurückgeholt", "Die Nachricht wurde nicht gesendet. Signierte oder verschlüsselte Nachrichten öffnen sich ohne diese Optionen; bitte vor dem Senden neu wählen.")
+        if (c.encrypted or sm) and o["draft_id"] and self.store.one("SELECT 1 FROM messages WHERE id=?", o["draft_id"]):
             return self.open_reply(o["draft_id"], "draft")
-        if c.encrypted:
+        if c.encrypted or sm:
             from . import pgp
             try:
-                out, _, _ = pgp.decrypt(raw, ""); c = mu.Content(mu.parse(out))
+                out = smime.open_mail(self.store, raw, "")["raw"] if sm else pgp.decrypt(raw, "")[0]; c = mu.Content(mu.parse(out))
             except pgp.PGPError as e:
                 tell(self, "Nachricht zurückgeholt", f"Der Text lässt sich nicht wieder öffnen: {e}", True); return
         self.opened(Compose(self, o["account_id"], mu.hdr(m, "To"), mu.hdr(m, "Cc"), mu.hdr(m, "Bcc"), mu.hdr(m, "Subject"), **split_images(c), body_html=c.html, body_text=c.text, draft_id=o["draft_id"], reply_to=o["reply_to"], headers=(mu.hdr(m, "In-Reply-To"), mu.hdr(m, "References"))))
@@ -807,6 +811,14 @@ def probe_crypt(s):
         f = os.path.join(t, "x" + crypt.SUFFIX); k = crypt.derive("Selbsttest 1234"); s.backup(f, k); return check_backup(f, k) > 0 and not crypt.fits(f, crypt.derive("falsch", k[:16]))
 
 
+def probe_smime():
+    """Selbsttest: Sind alle Teile für S/MIME und signierte Updates mitgeliefert, und wie vielen Ausstellern vertraut das System?"""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from . import smime
+    import base64
+    Ed25519PublicKey.from_public_bytes(base64.b64decode(update.KEY)); return [smime.verdict(None, b"0", "a@b", b"")[0], len(smime.roots())]
+
+
 def probe(w, path):
     """Selbsttest des gebauten Programms: Fenster zeichnen, wichtige Teile ansprechen, Ergebnis schreiben."""
     import zoneinfo
@@ -814,7 +826,7 @@ def probe(w, path):
     out = dict(version=VERSION, system=sys.platform, web=WEB, zone=ical.local_tz_name(), berlin=str(zoneinfo.ZoneInfo("Europe/Berlin")), languages=extras.dictionaries(), voice=(plat.voice_command("de") or [""])[0], frozen=bool(getattr(sys, "frozen", False)))
     try:
         import keyring
-        out["crypt"] = probe_crypt(w.store); out["keyring"] = type(keyring.get_keyring()).__module__; k = "x" * 3000; out["secret"] = net.secret_set("probe", k); net._memory.clear(); out["secret_long"] = net.secret_get("probe") == k; net.secret_del("probe"); out["secret_gone"] = net.secret_get("probe") is None
+        out["crypt"] = probe_crypt(w.store); out["smime"] = probe_smime(); out["keyring"] = type(keyring.get_keyring()).__module__; k = "x" * 3000; out["secret"] = net.secret_set("probe", k); net._memory.clear(); out["secret_long"] = net.secret_get("probe") == k; net.secret_del("probe"); out["secret_gone"] = net.secret_get("probe") is None
     except Exception as e:
         out["keyring"] = repr(e)
     sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))

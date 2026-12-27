@@ -19,6 +19,11 @@ def gpg(args, data):
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 
+def has_keys(addrs):
+    """Liegt für alle Adressen ein öffentlicher Schlüssel vor?"""
+    return all(gpg(["--list-keys", f"<{a}>"], b"")[0] == 0 for a in addrs)
+
+
 def inner(msg):
     """Trennt Inhaltsteil und Kopfzeilen."""
     raw = msg.as_bytes(policy=policy.SMTP)
@@ -43,15 +48,37 @@ def sign(msg, key):
     rc, sig, err = gpg(["--armor", "--digest-algo", "SHA256", "--local-user", key, "--detach-sign"], part)
     if rc:
         raise PGPError(reason(err, "Signieren fehlgeschlagen"))
-    top = MIMEMultipart("signed", protocol="application/pgp-signature", micalg="pgp-sha256")
+    return wrap_signed(heads, part, "application/pgp-signature", "pgp-sha256", 'Content-Type: application/pgp-signature; name="signature.asc"', sig)
+
+
+def wrap_signed(heads, part, protocol, micalg, sighead, sig):
+    """multipart/signed zusammensetzen, ohne den unterschriebenen Teil noch einmal anzufassen"""
+    top = MIMEMultipart("signed", protocol=protocol, micalg=micalg)
     b = "=_zp" + secrets.token_hex(16)
     top.set_boundary(b)
     for k, v in heads:
         top[k] = v
     head = "".join(f"{k}: {v}\r\n" for k, v in top.items()).encode("utf-8", "surrogateescape")
     head = re.sub(rb"(?<!\r)\n", b"\r\n", head)
-    return (head + b"\r\n--" + b.encode() + b"\r\n" + part + b"\r\n--" + b.encode() +
-            b'\r\nContent-Type: application/pgp-signature; name="signature.asc"\r\n\r\n' + re.sub(rb"\r?\n", b"\r\n", sig) + b"\r\n--" + b.encode() + b"--\r\n")
+    return (head + b"\r\n--" + b.encode() + b"\r\n" + part + b"\r\n--" + b.encode() + b"\r\n" + sighead.encode() + b"\r\n\r\n" + re.sub(rb"\r?\n", b"\r\n", sig) + b"\r\n--" + b.encode() + b"--\r\n")
+
+
+def inner_raw(raw):
+    """Fertige Nachricht auf ihren Inhalt mit Content-Kopfzeilen kürzen, Rest unverändert"""
+    head, _, body = raw.partition(b"\r\n\r\n"); hs = re.split(rb"\r\n(?![ \t])", head)
+    return b"\r\n".join(h for h in hs if h.lower().startswith(b"content-")) + b"\r\n\r\n" + body
+
+
+def split_signed(raw):
+    """(unterschriebener Teil, Unterschrift). Genau diese zwei Teile sind erlaubt: Ein dritter würde angezeigt, ohne geprüft zu sein."""
+    b = message_from_bytes(raw, policy=policy.compat32).get_boundary()
+    if not b:
+        raise PGPError("Signatur nicht lesbar.")
+    raw = re.sub(rb"\r?\n", b"\r\n", raw); head, _, body = raw.partition(b"\r\n\r\n")
+    ps = re.split(rb"(?:\A|\r\n)--" + re.escape(b.encode()) + rb"(--)?[ \t]*(?=\r\n|\Z)", b"\r\n" + body)
+    if len(ps) != 7 or ps[1] or ps[3] or not ps[5]:
+        raise PGPError("Achtung: Die Nachricht enthält Teile, die nicht zur Signatur gehören, oder ist unvollständig. Verlass dich nicht auf den Absender.")
+    return ps[2][2:], message_from_bytes(ps[4][2:]).get_payload(decode=True) or b""
 
 
 def encrypt(msg, rcpts, key, do_sign):
@@ -99,19 +126,13 @@ def verdict(err, sender):
 
 
 def verify(raw, sender):
-    m = message_from_bytes(raw, policy=policy.compat32)
-    b = m.get_boundary()
-    if not b:
-        return "unklar", "Signatur nicht lesbar."
-    raw = re.sub(rb"\r?\n", b"\r\n", raw)
-    parts = raw.split(b"\r\n--" + b.encode())
-    if len(parts) < 3:
-        return "unklar", "Signatur nicht lesbar."
-    body = parts[1].partition(b"\r\n")[2]
-    sig = message_from_bytes(parts[2].partition(b"\r\n")[2]).get_payload(decode=True) or b""
     import os, tempfile
+    try:
+        body, sig = split_signed(raw)
+    except PGPError as e:
+        return "schlecht", str(e)
     if b"PGP SIGNATURE" not in sig:
-        return "unklar", "S/MIME-Signatur: wird noch nicht geprüft."
+        return "unklar", "Diese Art von Signatur ist nicht bekannt."
     fd, p = tempfile.mkstemp()
     try:
         os.write(fd, sig); os.close(fd)

@@ -117,7 +117,10 @@ class Store:
 
     def add_message(self, folder_id, raw, uid=None, seen=0, flagged=0, answered=0, date=None):
         from .mailutil import summarize
-        s = summarize(raw)
+        try:
+            s = summarize(raw)
+        except Exception:  # eine kaputte Mail darf den Abgleich nicht aufhalten
+            s = dict(msgid="", refs=[], subject="(unlesbare Nachricht)", sender_name="", sender="", rcpt="", date=0, body="", preview="", has_att=0, importance=0)
         if uid is not None and s["msgid"]:  # Kopie einer noch nicht abgeglichenen lokalen Nachricht?
             r = self.one("SELECT id FROM messages WHERE folder_id=? AND msgid=? AND uid IS NULL AND deleted=0", folder_id, s["msgid"])
             if r and not self.one("SELECT 1 FROM ops WHERE msg_id=? AND op='append'", r["id"]):
@@ -155,9 +158,14 @@ class Store:
     def account_of(self, mid):
         return self.one("SELECT a.* FROM accounts a JOIN folders f ON f.account_id=a.id JOIN messages m ON m.folder_id=f.id WHERE m.id=?", mid)
 
+    @staticmethod
+    def remote(a):
+        """Liegen die Ordner dieses Kontos auf einem Server? Bei POP3 und lokalen Ordnern nicht."""
+        return bool(a) and a["kind"] != "local" and a["proto"] != "pop3"
+
     def op(self, mid, op, arg=""):
         a = self.account_of(mid)
-        if a and a["kind"] != "local":
+        if self.remote(a):
             self.insert("ops", account_id=a["id"], msg_id=mid, op=op, arg=str(arg))
 
     def set_flag(self, mid, flag, on):
@@ -180,12 +188,12 @@ class Store:
         else:  # über Kontogrenzen: erst im Ziel anlegen, Quelle erst nach Erfolg entfernen
             new, _ = self.add_message(folder_id, self.raw(mid), None, m["seen"], m["flagged"], m["answered"], m["date"])
             self.run("UPDATE messages SET categories=?,pinned=?,date=? WHERE id=?", m["categories"], m["pinned"], m["date"], new)
-            sa = self.one("SELECT kind FROM accounts WHERE id=?", src["account_id"])["kind"]
-            da = self.one("SELECT kind FROM accounts WHERE id=?", dst["account_id"])["kind"]
-            if da == "local":
+            sa = self.remote(self.one("SELECT * FROM accounts WHERE id=?", src["account_id"]))
+            da = self.remote(self.one("SELECT * FROM accounts WHERE id=?", dst["account_id"]))
+            if not da:
                 self.expunge(mid)
             else:
-                if sa == "local":
+                if not sa:
                     self.op(new, "append", f"then-drop:{mid}")
                     self.run("UPDATE messages SET deleted=1 WHERE id=?", mid)
                 else:
@@ -218,7 +226,7 @@ class Store:
     def expunge(self, mid):
         a = self.account_of(mid)
         m = self.one("SELECT uid FROM messages WHERE id=?", mid)
-        if a and a["kind"] != "local" and (m["uid"] is not None or self.one("SELECT 1 FROM ops WHERE msg_id=? AND op!='append'", mid)):
+        if self.remote(a) and (m["uid"] is not None or self.one("SELECT 1 FROM ops WHERE msg_id=? AND op!='append'", mid)):
             self.run("UPDATE messages SET deleted=1 WHERE id=?", mid)
             self.op(mid, "expunge")
         else:

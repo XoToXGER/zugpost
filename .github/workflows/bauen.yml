@@ -17,7 +17,19 @@ permissions:
 env:
   PYTHONUTF8: "1"
 jobs:
+  vorpruefung:
+    # Fehlt ein Schlüssel, fällt das hier in Sekunden auf und nicht erst nach dem Bau.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - if: inputs.veroeffentlichen
+        env: {UPDATE_SIGNKEY: "${{ secrets.UPDATE_SIGNKEY }}", UPDATE_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
+        run: |
+          [ -n "$UPDATE_TOKEN" ] || { echo "Das Geheimnis UPDATE_TOKEN fehlt"; exit 1; }
+          pip install --quiet --break-system-packages cryptography; mkdir probe; echo x > probe/x; python3 packaging/signieren.py 0.0.1 probe
   windows:
+    needs: vorpruefung
     if: inputs.systeme == 'alle' || inputs.systeme == 'windows'
     runs-on: windows-latest
     timeout-minutes: 40
@@ -31,7 +43,7 @@ jobs:
         env: {QT_QPA_PLATFORM: offscreen}
         run: |
           tzutil /s "W. Europe Standard Time"
-          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup
+          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop
           if ($LASTEXITCODE) { exit 1 }
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Installationsprogramm bauen
@@ -76,6 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: paket-windows, path: dist/Zugpost-*-Windows.exe, retention-days: 5, compression-level: 0}
   macos:
+    needs: vorpruefung
     if: inputs.systeme == 'alle' || inputs.systeme == 'macos'
     runs-on: macos-latest
     timeout-minutes: 40
@@ -86,7 +99,7 @@ jobs:
       - run: pip install -r packaging/requirements.txt
       - name: Tests
         env: {QT_QPA_PLATFORM: offscreen}
-        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup
+        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Abbild bauen
         run: |
@@ -108,6 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: paket-macos, path: dist/*.dmg, retention-days: 5, compression-level: 0}
   cachyos:
+    needs: vorpruefung
     if: inputs.systeme == 'alle' || inputs.systeme == 'cachyos'
     runs-on: ubuntu-latest
     container: archlinux:latest
@@ -122,7 +136,7 @@ jobs:
           sudo -u bau makepkg -si --noconfirm
       - name: Tests und Selbsttest
         run: |
-          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup
+          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop
           mkdir probe && QTWEBENGINE_DISABLE_SANDBOX=1 timeout 90 xvfb-run -a zugpost --demo --probe "$PWD/probe/cachyos.json"; cat probe/cachyos.json; python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()
@@ -142,10 +156,15 @@ jobs:
       - uses: actions/checkout@v5
         with: {ref: android-paket, path: android-paket}
       - run: cp android-paket/*-Android.apk pakete/
+      - env: {UPDATE_SIGNKEY: "${{ secrets.UPDATE_SIGNKEY }}"}
+        run: |
+          [ "$(ls pakete | wc -l)" = 4 ]
+          pip install --quiet --break-system-packages cryptography
+          python3 packaging/signieren.py "$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('zugpost/__init__.py').read())[1])")" pakete
       - env: {GH_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
         run: |
           [ -n "$GH_TOKEN" ] || { echo "Das Geheimnis UPDATE_TOKEN fehlt"; exit 1; }
           v=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('zugpost/__init__.py').read())[1])"); ls -l pakete
-          [ "$(ls pakete | wc -l)" = 4 ]
+          [ "$(ls pakete | wc -l)" = 5 ]
           gh release create "v$v" pakete/* -R XoToXGER/zugpost-updates --title "Zugpost $v" --notes-file NEUIGKEITEN.md
           gh api repos/XoToXGER/zugpost-updates/releases/latest --jq '.tag_name, (.assets[] | .name + " " + (.digest // "ohne Prüfsumme"))'

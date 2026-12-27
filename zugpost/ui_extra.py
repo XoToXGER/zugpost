@@ -200,7 +200,7 @@ def message_html(r):
 
 
 def save_pdf(r, path):
-    p = QPdfWriter(path); p.setPageSize(QPageSize(QPageSize.A4)); p.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter); p.setTitle(r.subj.text()); p.setCreator("Zugpost"); d = QTextDocument(); d.setHtml(message_html(r)); d.print_(p)
+    p = QPdfWriter(path); p.setPageSize(QPageSize(QPageSize.A4)); p.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter); p.setTitle(r.subj.text()); p.setCreator("Zugpost"); from .ui_mail import SafeDocument; d = SafeDocument(); d.setHtml(message_html(r)); d.print_(p)
 
 
 # --- Lesemodus ------------------------------------------------------------
@@ -333,7 +333,7 @@ class MessageOptions(QDialog):
 # --- Erinnerungen ---------------------------------------------------------
 class RemindWindow(QDialog):
     def __init__(self, main):
-        super().__init__(main); self.main, self.s, self.rows = main, main.store, []; self.setWindowTitle("Erinnerungen"); self.resize(500, 300); v = QVBoxLayout(self); self.l = QListWidget(); self.l.setSelectionMode(QAbstractItemView.ExtendedSelection); self.l.setWordWrap(True); v.addWidget(self.l, 1); h = QHBoxLayout(); v.addLayout(h); self.again = combo([(5, "in 5 Minuten"), (10, "in 10 Minuten"), (30, "in 30 Minuten"), (60, "in 1 Stunde"), (240, "in 4 Stunden"), (1440, "morgen")], 5); h.addWidget(label("Erneut erinnern")); h.addWidget(self.again); h.addWidget(push("Zurückstellen", self.snooze)); h.addStretch(); h.addWidget(push("Schließen", self.dismiss)); h.addWidget(push("Alle schließen", lambda: (self.rows.clear(), self.fill())))
+        super().__init__(main); self.main, self.s, self.rows = main, main.store, []; self.setWindowTitle("Erinnerungen"); self.resize(500, 300); v = QVBoxLayout(self); self.l = QListWidget(); self.l.setSelectionMode(QAbstractItemView.ExtendedSelection); self.l.setWordWrap(True); v.addWidget(self.l, 1); h = QHBoxLayout(); v.addLayout(h); self.again = combo([(5, "in 5 Minuten"), (10, "in 10 Minuten"), (30, "in 30 Minuten"), (60, "in 1 Stunde"), (240, "in 4 Stunden"), (1440, "morgen")], 5); h.addWidget(label("Erneut erinnern")); h.addWidget(self.again); h.addWidget(push("Zurückstellen", self.snooze)); self.b_join = push("Beitreten", self.join); self.b_join.setObjectName("primary"); h.addWidget(self.b_join); self.l.currentRowChanged.connect(lambda *_: self.b_join.setVisible(bool(self.link()))); h.addStretch(); h.addWidget(push("Schließen", self.dismiss)); h.addWidget(push("Alle schließen", lambda: (self.rows.clear(), self.fill())))
 
     def add(self, due):
         for d in due:
@@ -346,7 +346,16 @@ class RemindWindow(QDialog):
         self.l.clear(); self.rows.sort(key=lambda r: r[1])
         for r in self.rows:
             n = datetime.now(); m = int((r[1] - n).total_seconds() // 60); w = f"{r[1]:%d.%m.%Y}" if r[2] else f"{r[1]:%H:%M} Uhr" if r[1].date() == n.date() else f"{r[1]:%d.%m.%Y, %H:%M} Uhr"; self.l.addItem(QListWidgetItem(icon("bell"), f"{r[0]}\n{w}" + ("" if r[2] else f", in {m + 1} Min." if 0 <= m < 600 else ", überfällig" if m < 0 else "") + (f" · {r[3]}" if r[3] else "")))
-        self.l.setCurrentRow(0); self.rows or self.hide()
+        self.l.setCurrentRow(0); self.b_join.setVisible(bool(self.link())); self.rows or self.hide()
+
+    def link(self):
+        """Besprechungslink der markierten Erinnerung"""
+        i = self.l.currentRow(); r = self.rows[i] if 0 <= i < len(self.rows) else (); return r[5] if len(r) > 5 else None
+
+    def join(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        u = self.link(); u and QDesktopServices.openUrl(QUrl(u[1]))
 
     def picked(self):
         return [self.rows[i.row()] for i in self.l.selectedIndexes()] or self.rows[:1]
@@ -515,7 +524,7 @@ class Planner(QWidget):
         return next((o for r, o in self.hit if r.contains(pt)), None)
 
     def mouseMoveEvent(self, e):
-        o = self.find(e.position().toPoint()); self.setToolTip(self.p.tip(o) if o else "")
+        o = self.find(e.position().toPoint()); self.setToolTip(plain_tip(self.p.tip(o)) if o else "")
 
     def mouseDoubleClickEvent(self, e):
         o = self.find(e.position().toPoint())
