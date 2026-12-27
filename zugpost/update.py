@@ -78,7 +78,7 @@ def download(store, u, note=lambda p: None, stop=lambda: False):
         with fetch(u["url"], 60) as f, open(t, "wb") as o:
             while b := f.read(262144):
                 if stop():
-                    t.unlink(missing_ok=True); return None
+                    return None  # aufgeräumt wird unten, wenn die Datei zu ist
                 n += len(b); h.update(b); o.write(b); note(min(100, n * 100 // u["size"]))
                 if n > u["size"]:
                     break
