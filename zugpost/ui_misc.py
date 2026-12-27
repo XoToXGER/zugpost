@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDateEdit, QDialog,
                                QSplitter, QTableWidget, QTableWidgetItem, QToolBar, QToolButton, QVBoxLayout, QWidget)
 from . import extras, ical, mailutil as mu
 from .ui_common import *
+from .ui_ki import Panel
 
 
 def primary(text, slot, ic="plus"):
@@ -171,10 +172,10 @@ class TasksPage(QWidget):
 
     def __init__(self, main):
         super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); self.tb = tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Aufgabe", self.edit)); tb.addSeparator(); self.dn = QCheckBox("Erledigte anzeigen"); self.dn.toggled.connect(self.refresh); tb.addWidget(self.dn); tb.addWidget(spacer()); self.quick = QLineEdit(placeholderText="Schnell hinzufügen und Eingabe drücken"); self.quick.setMaximumWidth(340); self.quick.returnPressed.connect(self.add); tb.addWidget(self.quick)
-        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); v.addWidget(self.t); self.t.itemSelectionChanged.connect(main.sync_ribbon); self.refresh()
+        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); self.ai = Panel(main); v.addWidget(self.ai); v.addWidget(self.t, 1); self.t.itemSelectionChanged.connect(main.sync_ribbon); self.refresh()
 
     def refresh(self, *_):
-        self.rows = self.s.all("SELECT * FROM tasks" + ("" if self.dn.isChecked() else " WHERE done=0") + " ORDER BY done,due='',due,priority DESC,id"); self.t.blockSignals(True); self.t.setRowCount(len(self.rows)); td = date.today().isoformat()
+        self.ai.refresh(); self.rows = self.s.all("SELECT * FROM tasks" + ("" if self.dn.isChecked() else " WHERE done=0") + " ORDER BY done,due='',due,priority DESC,id"); self.t.blockSignals(True); self.t.setRowCount(len(self.rows)); td = date.today().isoformat()
         for i, r in enumerate(self.rows):
             c = QTableWidgetItem(); c.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable); c.setCheckState(Qt.Checked if r["done"] else Qt.Unchecked); self.t.setItem(i, 0, c)
             for k, t in ((1, r["title"]), (2, date.fromisoformat(r["due"]).strftime("%d.%m.%Y") if r["due"] else ""), (3, dict(self.PR)[r["priority"]] if r["priority"] else "")):
@@ -195,10 +196,10 @@ class TasksPage(QWidget):
         if t:
             self.s.insert("tasks", title=t); self.quick.clear(); self.refresh()
 
-    def edit(self, r=None, title="", notes="", msg=None):
-        d = QDialog(self); d.setWindowTitle("Aufgabe"); d.resize(440, 360); v = QVBoxLayout(d); f = QFormLayout(); v.addLayout(f); t = QLineEdit(r["title"] if r else title); f.addRow("Aufgabe", t); h = QHBoxLayout(); has = QCheckBox("Fällig am"); has.setChecked(bool(r and r["due"])); du = QDateEdit(QDate.fromString(r["due"], "yyyy-MM-dd") if r and r["due"] else QDate.currentDate()); du.setCalendarPopup(True); du.setDisplayFormat("dd.MM.yyyy"); du.dateChanged.connect(lambda: has.setChecked(True)); h.addWidget(has); h.addWidget(du); h.addStretch(); f.addRow("", h); p = combo(self.PR, r["priority"] if r else 0); f.addRow("Priorität", p); n = QPlainTextEdit(r["notes"] if r else notes); n.setPlaceholderText("Notizen"); v.addWidget(n); v.addWidget(boxes(d))
+    def edit(self, r=None, title="", notes="", msg=None, due="", prio=0):
+        d = QDialog(self); d.setWindowTitle("Aufgabe"); d.resize(440, 360); v = QVBoxLayout(d); f = QFormLayout(); v.addLayout(f); t = QLineEdit(r["title"] if r else title); f.addRow("Aufgabe", t); h = QHBoxLayout(); has = QCheckBox("Fällig am"); due = r["due"] if r else due; has.setChecked(bool(due)); du = QDateEdit(QDate.fromString(due, "yyyy-MM-dd") if due else QDate.currentDate()); du.setCalendarPopup(True); du.setDisplayFormat("dd.MM.yyyy"); du.dateChanged.connect(lambda: has.setChecked(True)); h.addWidget(has); h.addWidget(du); h.addStretch(); f.addRow("", h); p = combo(self.PR, r["priority"] if r else prio); f.addRow("Priorität", p); n = QPlainTextEdit(r["notes"] if r else notes); n.setPlaceholderText("Notizen"); v.addWidget(n); v.addWidget(boxes(d))
         if d.exec() and t.text().strip():
-            kw = dict(title=t.text().strip(), due=du.date().toString("yyyy-MM-dd") if has.isChecked() else "", priority=p.currentData(), notes=n.toPlainText()); r and r["due"] != kw["due"] and kw.update(reminded=0); self.s.update("tasks", r["id"], **kw) if r else self.s.insert("tasks", msg_id=msg, **kw); self.refresh()
+            kw = dict(title=t.text().strip(), due=du.date().toString("yyyy-MM-dd") if has.isChecked() else "", priority=p.currentData(), notes=n.toPlainText()); r and r["due"] != kw["due"] and kw.update(reminded=0); i = (self.s.update("tasks", r["id"], **kw) or r["id"]) if r else self.s.insert("tasks", msg_id=msg, **kw); self.refresh(); return i
 
     def row(self):
         i = sorted({x.row() for x in self.t.selectedIndexes()}); return self.rows[i[0]] if i and i[0] < len(self.rows) else None

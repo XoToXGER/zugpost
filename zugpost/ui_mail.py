@@ -1,10 +1,10 @@
 import json, os, re, time
 from datetime import datetime, timedelta
-from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel, QMimeData, QModelIndex, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
+from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
-                               QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, mailutil as mu, pgp, plat, rules, ui_extra as X, ui_insert as I
+                               QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, ui_extra as X, ui_insert as I, ui_ki as K
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -136,7 +136,7 @@ class Model(QAbstractTableModel):
         if where is not None:
             self.where, self.args = where, args or []
         key = KEYS[self.sort_col]
-        data = self.s.all(f"""SELECT m.id,m.folder_id,m.thread,m.subject,m.sender_name,m.sender,m.rcpt,m.date,m.size,m.preview,m.seen,m.flagged,m.answered,m.has_att,m.importance,m.pinned,m.categories,m.snooze_until,m.due,f.name fname,f.role frole
+        data = self.s.all(f"""SELECT m.id,m.folder_id,m.thread,m.subject,m.sender_name,m.sender,m.rcpt,m.date,m.size,m.preview,m.seen,m.flagged,m.answered,m.has_att,m.importance,m.pinned,m.categories,m.snooze_until,m.due,f.name fname,f.role frole,(SELECT prio FROM hints WHERE msg_id=m.id AND status='open') ai
             FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.deleted=0 AND {self.where} ORDER BY m.pinned DESC,{key} {'DESC' if self.desc else 'ASC'},m.date DESC LIMIT 20000""", *self.args)
         rows, groups = [], {}
         if self.threads:
@@ -205,6 +205,8 @@ class Model(QAbstractTableModel):
             f = QFont(); f.setBold(True); return f
         if r == Qt.DecorationRole and c == 0:
             return icon("flag", "#c9502e") if d["flagged"] else icon("attach") if d["has_att"] else None
+        if r == Qt.DecorationRole and c == 1 and d["ai"] is not None:
+            return icon("ai", K.color(d["ai"]))
         if r == Qt.ToolTipRole:
             return f"{d['subject']}\n{d['sender']}\n{long_date(d['date'])}"
 
@@ -233,6 +235,31 @@ class Delegate(QStyledItemDelegate):
         x = i.data(Qt.UserRole); h = QFontMetrics(o.font).height(); pad = {"tight": 3, "normal": 7, "roomy": 11}[self.p.density]
         return QSize(100, h + 10) if x[0] == "h" else QSize(100, h * (2 + self.p.preview) + 2 * pad + 4)
 
+    # Schnellaktionen beim Überfahren mit der Maus, links neben dem Datum
+    def quick(self, r, font, d):
+        """[(Aktion, Symbol, Hinweis, Fläche)] und ob das Datum daneben noch Platz hat"""
+        if self.p.columns or not self.p.s.get("hover_actions", True):
+            return [], True
+        fm = QFontMetrics(font); pad = {"tight": 3, "normal": 7, "roomy": 11}[self.p.density]; h = fm.height() + 6; w = max(26, h); f = QFont(font); f.setBold(True); date_w = QFontMetrics(f).horizontalAdvance(short_date(d["date"])) + 8; room = r.width() - 26 - (44 if self.p.avatars else 0) - 4 * w - date_w >= 70
+        e = r.right() - 12 - (date_w if room else 0); y = r.top() + pad - 3; gone = d["frole"] == "trash"
+        return [(k, ic, t, QRect(e - (4 - n) * w, y, w, h)) for n, (k, ic, t) in enumerate((("read", "mail" if d["seen"] else "read", "Als ungelesen markieren" if d["seen"] else "Als gelesen markieren"), ("flag", "flag", "Kennzeichnung entfernen" if d["flagged"] else "Kennzeichnen"), ("pin", "pin", "Lösen" if d["pinned"] else "Anheften"), ("delete", "delete", "Endgültig löschen" if gone else "Löschen")))], room
+
+    def hit(self, view, pos):
+        """(Aktion, Hinweis, Nachricht) unter dem Mauszeiger"""
+        i = view.indexAt(pos); x = i.data(Qt.UserRole) if i.isValid() else None
+        return next(((k, t, x[1]) for k, _, t, a in self.quick(view.visualRect(i), view.font(), self.shown(x))[0] if a.contains(pos)), None) if x and x[0] == "m" else None
+
+    @staticmethod
+    def shown(x):
+        """Eine zugeklappte Unterhaltung gilt als ungelesen, wenn eine Nachricht darin es ist"""
+        d = dict(x[1]); d["seen"] = 0 if x[4] else 1; return d
+
+    def helpEvent(self, e, view, o, i):
+        z = self.hit(view, e.pos())
+        if z:
+            QToolTip.showText(e.globalPos(), z[1], view); return True
+        return super().helpEvent(e, view, o, i)
+
     def paint(self, q, o, i):
         x = i.data(Qt.UserRole)
         if self.p.columns:
@@ -247,7 +274,7 @@ class Delegate(QStyledItemDelegate):
         elif d["flagged"] and self.p.tint:
             q.fillRect(r, QColor("#3d3222" if is_dark() else "#fff6da"))
         elif o.state & QStyle.State_MouseOver:
-            q.fillRect(r, pal.alternateBase())
+            q.fillRect(r, QColor("#263842" if is_dark() else "#e3eef4"))
         fg = pal.highlightedText().color() if sel else pal.text().color(); sub = QColor(fg) if sel else dim; accent = QColor("white") if sel else pal.link().color()
         if unread:
             q.fillRect(QRect(r.left(), r.top() + 2, 3, r.height() - 4), accent)
@@ -261,10 +288,19 @@ class Delegate(QStyledItemDelegate):
             q.drawPolyline(pts)
         x0 = L + (15 if n > 1 else 0)
         f = QFont(o.font); f.setBold(bool(unread)); q.setFont(f); fm = QFontMetrics(f)
-        dt = short_date(d["date"]); w = fm.horizontalAdvance(dt); q.setPen(accent if unread else sub); q.drawText(QRect(R - w, y, w + 2, h), Qt.AlignVCenter, dt)
+        dt = short_date(d["date"]); w = fm.horizontalAdvance(dt); acts, room = self.quick(r, o.font, self.shown(x)) if o.state & QStyle.State_MouseOver else ([], True)
+        if room:
+            q.setPen(accent if unread else sub); q.drawText(QRect(R - w, y, w + 2, h), Qt.AlignVCenter, dt)
+        if acts:
+            m = self.p.list.viewport().mapFromGlobal(QCursor.pos()); w = R - acts[0][3].left()
+            for k, ic, _, a in acts:
+                on = a.contains(m)
+                if on:
+                    q.setPen(Qt.NoPen); q.setBrush(QColor(255, 255, 255, 60) if sel else line); q.drawRoundedRect(QRectF(a).adjusted(1, 1, -1, -1), 4, 4)
+                c = "#ffffff" if sel else "#c9502e" if k == "flag" and d["flagged"] or k == "delete" and on else pal.link().color().name() if k == "pin" and d["pinned"] else fg.name(); s = min(16, a.height() - 4); q.drawPixmap(QRect(a.center().x() - s // 2 + 1, a.center().y() - s // 2 + 1, s, s), icon(ic, c).pixmap(32, 32))
         q.setPen(fg); t = self.p.model.who(d) + (f"  {n}" if n > 1 else ""); q.drawText(QRect(x0, y, R - w - 12 - x0, h), Qt.AlignVCenter, fm.elidedText(t, Qt.ElideRight, R - w - 12 - x0))
         y += h + 1; e = R
-        for on, ic, col in ((d["flagged"], "flag", "#e07a5f" if sel else "#c9502e"), (d["pinned"], "pin", None), (d["has_att"], "attach", None), (d["answered"], "reply", None)):
+        for on, ic, col in ((d["ai"] is not None, "ai", None if sel else K.color(d["ai"])), (d["flagged"], "flag", "#e07a5f" if sel else "#c9502e"), (d["pinned"], "pin", None), (d["has_att"], "attach", None), (d["answered"], "reply", None)):
             if on:
                 e -= 17; q.drawPixmap(QRect(e, y + (h - 14) // 2, 14, 14), icon(ic, col or sub.name()).pixmap(28, 28))
         if self.p.model.due(d):
@@ -293,7 +329,33 @@ class Delegate(QStyledItemDelegate):
 
 
 class ListView(QTreeView):
+    eat = False; over = None
+
+    def mouseMoveEvent(self, e):
+        """Symbol unter der Maus hervorheben"""
+        if not e.buttons():
+            z = self.itemDelegate().hit(self, e.position().toPoint()); z = z and (z[0], z[2]["id"])
+            if z != self.over:
+                self.over = z; self.viewport().update(); self.viewport().setCursor(Qt.PointingHandCursor if z else Qt.ArrowCursor)
+        super().mouseMoveEvent(e)
+
+    def leaveEvent(self, e):
+        self.over = None; self.viewport().unsetCursor(); super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self.eat:
+            self.eat = False; return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if self.itemDelegate().hit(self, e.position().toPoint()):  # zweiter Klick trifft nach dem Löschen sonst die nächste Mail
+            self.eat = True; return
+        super().mouseDoubleClickEvent(e)
+
     def mousePressEvent(self, e):
+        z = e.button() == Qt.LeftButton and not e.modifiers() and self.itemDelegate().hit(self, e.position().toPoint())
+        if z:
+            self.eat = True; self.window_page.quick(z[0], z[2]["id"]); return
         i = self.indexAt(e.position().toPoint()); p = self.window_page
         if i.isValid():
             x = i.data(Qt.UserRole)
@@ -306,8 +368,40 @@ class ListView(QTreeView):
         super().mousePressEvent(e)
 
 
+HOVER = lambda: QColor("#33505f" if is_dark() else "#cfe2ec")
+
+
 class Folders(QTreeWidget):
-    dropped = Signal(list, int)
+    """Ordnerbereich: Die Zeile unter der Maus wird auf ganzer Breite hervorgehoben und bekommt einen Menüknopf."""
+    dropped = Signal(list, int); menu = Signal(QPoint)
+
+    def __init__(self):
+        super().__init__(); self.hot = QPersistentModelIndex(); self.setMouseTracking(True); b = self.dots = QToolButton(self.viewport()); b.setIcon(icon("more")); b._ic = "more"; b.setToolTip("Ordnermenü"); b.setAccessibleName("Ordnermenü"); b.setFocusPolicy(Qt.NoFocus); b.setCursor(Qt.ArrowCursor); b.hide()
+        b.clicked.connect(lambda: self.hot.isValid() and self.menu.emit(self.visualRect(QModelIndex(self.hot)).center())); self.verticalScrollBar().valueChanged.connect(lambda _: self.point())
+
+    def point(self, pos=None):
+        """Zeile unter der Maus bestimmen; ohne Angabe an der jetzigen Mausstelle"""
+        if pos is None:
+            pos = self.viewport().mapFromGlobal(QCursor.pos()) if self.viewport().underMouse() else QPoint(-1, -1)
+        i = self.indexAt(pos) if self.viewport().rect().contains(pos) else QModelIndex(); k = i.data(Qt.UserRole) if i.isValid() else None
+        if not k or k[0].startswith("h-"):
+            i = QModelIndex()
+        self.hot = QPersistentModelIndex(i); self.viewport().update(); r = self.visualRect(i)
+        if i.isValid() and k[0] in ("folder", "search"):
+            s = min(24, r.height() - 2); self.dots.setIconSize(QSize(16, 16)); on = self.currentIndex() == i; self.dots.setIcon(icon("more", "#ffffff" if on else None)); self.dots.setStyleSheet(f"QToolButton{{padding:0;border-radius:4px}} QToolButton:hover{{background:{'rgba(255,255,255,60)' if on else 'rgba(120,132,138,90)'}}}"); self.dots.setGeometry(self.viewport().width() - s - 4, r.center().y() - s // 2 + 1, s, s); self.dots.show()
+        else:
+            self.dots.hide()
+
+    def mouseMoveEvent(self, e):
+        self.point(e.position().toPoint()); super().mouseMoveEvent(e)
+
+    def leaveEvent(self, e):
+        self.point(QPoint(-1, -1)); super().leaveEvent(e)
+
+    def drawRow(self, q, o, i):
+        if self.hot.isValid() and QModelIndex(self.hot) == i and i != self.currentIndex():
+            q.fillRect(QRect(0, o.rect.y(), self.viewport().width(), o.rect.height()), HOVER())
+        super().drawRow(q, o, i)
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasFormat(MIME):
@@ -318,10 +412,14 @@ class Folders(QTreeWidget):
         return k[1] if k and k[0] == "folder" else None
 
     def dragMoveEvent(self, e):
+        self.point(e.position().toPoint() if self.target(e) else QPoint(-1, -1)); self.dots.hide()  # Ziel zeigen
         e.acceptProposedAction() if self.target(e) else e.ignore()
 
+    def dragLeaveEvent(self, e):
+        self.point(QPoint(-1, -1)); super().dragLeaveEvent(e)
+
     def dropEvent(self, e):
-        t = self.target(e)
+        t = self.target(e); self.point(QPoint(-1, -1))
         if t:
             self.dropped.emit(json.loads(bytes(e.mimeData().data(MIME))), t); e.setDropAction(Qt.CopyAction); e.accept()
 
@@ -354,8 +452,17 @@ class Reader(QWidget):
             self.pre.hide(); self.pre.drop(); self.view.show()
 
     def reset_bars(self):
+        self.aiw = None
         while self.bars.count():
             w = self.bars.takeAt(0).widget(); w.hide(); w.deleteLater()
+
+    def ai_bar(self):
+        """Vorschlag des KI-Assistenten zur geöffneten Mail, immer ganz oben"""
+        if getattr(self, "aiw", None):
+            self.bars.removeWidget(self.aiw); self.aiw.hide(); self.aiw.deleteLater(); self.aiw = None
+        h = self.mid and self.s.one("SELECT * FROM hints WHERE msg_id=?", self.mid)
+        if h and (h["status"] == "open" or h["status"] == "done" and self.s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"])):
+            self.aiw = K.reader_bar(self.p.main, h); self.bars.insertWidget(0, self.aiw)
 
     def bar(self, text, buttons=(), kind="bar"):
         w = QFrame(); w.setObjectName(kind); h = QHBoxLayout(w); h.setContentsMargins(16, 6, 12, 6); h.addWidget(label(text, wrap=True), 1)
@@ -406,7 +513,7 @@ class Reader(QWidget):
                 self.receipt(True, False)
             else:
                 self.bar("Der Absender bittet um eine Lesebestätigung.", [("Bestätigen", lambda: self.receipt(True)), ("Ignorieren", lambda: self.receipt(False))])
-        self.view.show_html(html, allow, rich=bool(c.html)); self.s.get("highlight", True) and self.view.highlight(self.p.terms())
+        self.ai_bar(); self.view.show_html(html, allow, rich=bool(c.html)); self.s.get("highlight", True) and self.view.highlight(self.p.terms())
         while self.att.count():
             w = self.att.takeAt(0).widget(); w and w.deleteLater()
         vis = c.visible_attachments(); self.attw.setVisible(bool(vis))
@@ -588,9 +695,9 @@ class MailPage(QWidget):
         self.q_timer = QTimer(self, singleShot=True, interval=250); self.q_timer.timeout.connect(self.reload); self.q.textChanged.connect(lambda: self.q_timer.start())
         W("_save", button("star", "Suche als Suchordner speichern", self.save_search), ""); self.addAction(action(self, "Suchen", None, self.focus_search, "Ctrl+E")); self.step_keys = []; self.fill_toolbar(); self.bind_steps()
         self.split = QSplitter(); self.split.setHandleWidth(1); v.addWidget(self.split, 1); self.tree = Folders(); self.tree.setObjectName("folders"); self.tree.setHeaderHidden(True); self.tree.setIndentation(14); self.tree.setAcceptDrops(True); self.tree.setMinimumWidth(150)
-        self.tree.itemCollapsed.connect(lambda i: self.fold(i, 1)); self.tree.itemExpanded.connect(lambda i: self.fold(i, 0)); self.tree.dropped.connect(self.move); self.tree.currentItemChanged.connect(self.folder_picked); self.tree.setContextMenuPolicy(Qt.CustomContextMenu); self.tree.customContextMenuRequested.connect(self.folder_menu); self.split.addWidget(self.tree)
+        self.tree.itemCollapsed.connect(lambda i: self.fold(i, 1)); self.tree.itemExpanded.connect(lambda i: self.fold(i, 0)); self.tree.dropped.connect(self.move); self.tree.currentItemChanged.connect(self.folder_picked); self.tree.setContextMenuPolicy(Qt.CustomContextMenu); self.tree.customContextMenuRequested.connect(self.folder_menu); self.tree.menu.connect(self.folder_menu); self.split.addWidget(self.tree)
         self.inner = QSplitter(); self.inner.setHandleWidth(1); self.split.addWidget(self.inner); self.model = Model(self); left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(0)
-        top = QHBoxLayout(); top.setContentsMargins(14, 6, 6, 6); self.title = label("", "h1"); top.addWidget(self.title, 1); self.filter = combo([("", "Alle"), ("m.seen=0", "Ungelesen"), ("m.flagged=1", "Markiert"), ("m.has_att=1", "Mit Anhang"), ("m.importance>0", "Wichtig"), ("m.categories!=''", "Mit Kategorie"), ("m.flagged=1 AND m.due!=''", "Mit Fälligkeit"), ("ich", "An mich"), ("wir", "Erwähnt meinen Namen")]); self.filter.setMaximumWidth(150); self.filter.currentIndexChanged.connect(self.reload); self.scope = combo([("all", "Alle Konten"), ("account", "Dieses Konto"), ("folder", "Dieser Ordner"), ("tree", "Mit Unterordnern")], self.s.get("search_scope", "all")); self.scope.setToolTip("Suchbereich"); self.scope.currentIndexChanged.connect(self.reload); self.scope.setMaximumWidth(150); self.scope.hide(); top.addWidget(self.scope); top.addWidget(self.filter); lv.addLayout(top)
+        top = QHBoxLayout(); top.setContentsMargins(14, 6, 6, 6); self.title = label("", "h1"); top.addWidget(self.title, 1); self.filter = combo([("", "Alle"), ("m.seen=0", "Ungelesen"), ("m.flagged=1", "Markiert"), ("m.has_att=1", "Mit Anhang"), ("m.importance>0", "Wichtig"), ("m.categories!=''", "Mit Kategorie"), ("m.flagged=1 AND m.due!=''", "Mit Fälligkeit"), ("ich", "An mich"), ("wir", "Erwähnt meinen Namen"), ("m.id IN (SELECT msg_id FROM hints WHERE status='open')", "Mit KI-Vorschlag"), ("m.id IN (SELECT msg_id FROM hints WHERE prio=1 AND status IN ('open','done','none'))", "Von der KI: wichtig")]); self.filter.setMaximumWidth(150); self.filter.currentIndexChanged.connect(self.reload); self.scope = combo([("all", "Alle Konten"), ("account", "Dieses Konto"), ("folder", "Dieser Ordner"), ("tree", "Mit Unterordnern")], self.s.get("search_scope", "all")); self.scope.setToolTip("Suchbereich"); self.scope.currentIndexChanged.connect(self.reload); self.scope.setMaximumWidth(150); self.scope.hide(); top.addWidget(self.scope); top.addWidget(self.filter); lv.addLayout(top)
         self.list = ListView(); self.list.window_page = self; self.list.setModel(self.model); self.list.setItemDelegate(Delegate(self)); self.list.setRootIsDecorated(False); self.list.setSelectionMode(QAbstractItemView.ExtendedSelection); self.list.setDragEnabled(True); self.list.setUniformRowHeights(False); self.list.setMouseTracking(True); self.list.setMinimumWidth(220)
         self.list.setSortingEnabled(False); self.list.header().setSectionsClickable(True); self.list.header().sectionClicked.connect(self.sort_clicked); self.list.header().setContextMenuPolicy(Qt.CustomContextMenu); self.list.header().customContextMenuRequested.connect(self.column_menu); self.list.setAccessibleName("Nachrichten")
         self.list.setContextMenuPolicy(Qt.CustomContextMenu); self.list.customContextMenuRequested.connect(lambda p: (m := QMenu(self), self.fill_more(m), m.exec(self.list.viewport().mapToGlobal(p)))); self.list.selectionModel().selectionChanged.connect(self.selected); self.list.doubleClicked.connect(self.opened); lv.addWidget(self.list, 1); self.inner.addWidget(left)
@@ -648,6 +755,9 @@ class MailPage(QWidget):
         if self.s.one("SELECT 1 FROM messages WHERE snooze_until>0 AND deleted=0"):
             add(h, "Zurückgestellt", ["snoozed"], "clock")
         add(h, "Gekennzeichnet", ["flagged"], "flag")
+        n = len(ki.pending(self.s))
+        if n or self.s.get("ai_on", False):
+            add(h, "KI-Vorschläge", ["hints"], "ai", n)
         for f in self.s.all("SELECT f.*,a.name an FROM folders f JOIN accounts a ON a.id=f.account_id WHERE favorite=1 ORDER BY f.name"):
             add(h, f"{self.fname(f)} ({f['an']})", ["folder", f["id"]], ROLE_ICON.get(f["role"], "folder"), cnt.get(f["id"], 0), f["color"] or None)
         n = self.s.one("SELECT COUNT(*) FROM outbox")[0]
@@ -663,7 +773,11 @@ class MailPage(QWidget):
                 nm = ROLE_NAME.get(f["role"]) or f["name"][len(par.data(0, Qt.UserRole + 1) or "") + (1 if par is not h else 0):]
                 c = tot.get(f["id"], 0) if f["role"] == "drafts" else cnt.get(f["id"], 0) if f["role"] not in ("trash", "sent") else 0
                 i = add(par, nm, ["folder", f["id"]], ROLE_ICON.get(f["role"], "folder"), c, f["color"] or None); i.setData(0, Qt.UserRole + 1, f["name"]); i.setExpanded(f"f-{f['id']}" not in closed); nodes[f["name"]] = i
-        t.blockSignals(False); self.unread = sum(cnt.get(i, 0) for i in inb)
+        for i in self.items():  # Hinweis beim Überfahren: Name, Anzahl, ungelesen
+            k = i.data(0, Qt.UserRole); fs = [k[1]] if k[0] == "folder" else inb if k[0] == "unified" else []
+            if fs:
+                a, b = (sum(x.get(f, 0) for f in fs) for x in (tot, cnt)); n = i.text(0).split("   ")[0]; i.setToolTip(0, f"{n}: {a} {'Mail' if a == 1 else 'Mails'}, {b} ungelesen"); i.setData(0, Qt.AccessibleTextRole, f"{n}, {b} ungelesen" if b else n)
+        t.blockSignals(False); t.point(); self.unread = sum(cnt.get(i, 0) for i in inb)
         if cur:
             self.select_key(cur, quiet=True)
 
@@ -705,6 +819,8 @@ class MailPage(QWidget):
             w, t = "m.snooze_until>0", "Zurückgestellt"
         elif k[0] == "flagged":
             w, t = "m.flagged=1 AND f.role NOT IN ('trash','junk')", "Gekennzeichnet"
+        elif k[0] == "hints":
+            w, t = "m.id IN (SELECT msg_id FROM hints WHERE status='open')", "KI-Vorschläge"
         elif k[0] == "search":
             sf = self.s.one("SELECT * FROM searchfolders WHERE id=?", k[1])
             if sf:
@@ -879,11 +995,23 @@ class MailPage(QWidget):
             else:
                 tell(self, "Ordner fehlt", f"Für dieses Konto gibt es keinen Ordner „{ROLE_NAME[role]}“. Du kannst ihn per Rechtsklick auf das Konto anlegen.")
 
-    def delete(self):
-        ids = self.all_ids(); final = [i for i in ids if self.folder_role(self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) == "trash" or not self.s.role_folder(self.s.account_of(i)["id"], "trash", False)]
+    def quick(self, what, mid):
+        """Schnellaktion auf eine Zeile anwenden, ohne die Auswahl zu ändern; zugeklappte Unterhaltungen als Ganzes"""
+        ids = self.expand_ids({mid}); one = lambda c: self.s.one(f"SELECT {c} FROM messages WHERE id=?", mid)[0]
+        if what == "delete":
+            self.delete(ids)
+        elif what == "read":
+            on = any(not self.s.one("SELECT seen FROM messages WHERE id=?", i)[0] for i in ids); self.read_timer.stop(); [self.s.set_flag(i, "seen", on) for i in ids]; self.changed()
+        elif what == "flag":
+            X.set_due(self.s, [mid], None if one("flagged") else ""); self.changed()
+        else:
+            self.s.update("messages", mid, pinned=1 - one("pinned")); self.changed(False)
+
+    def delete(self, only=None):
+        keep = self.current_id() if only and self.current_id() not in only else None; ids = only or self.all_ids(); final = [i for i in ids if self.folder_role(self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) == "trash" or not self.s.role_folder(self.s.account_of(i)["id"], "trash", False)]
         if final:
             if not self.s.get("confirm_delete", True) or ask(self, "Endgültig löschen", f"{len(final)} Nachricht(en) endgültig löschen? Das lässt sich nicht rückgängig machen.", "Endgültig löschen", danger=True):
-                go = self.next_after()
+                go = keep or self.next_after()
                 for i in final:
                     self.s.expunge(i)
                 self.changed(); self.go(go)
@@ -1000,7 +1128,7 @@ class MailPage(QWidget):
         ids = self.ids(); one = len(ids) == 1; r = self.s.one("SELECT * FROM messages WHERE id=?", ids[0]) if ids else None
         if ids:
             m.addActions(self.acts[:3]); m.addAction("Erneut senden", lambda: self.reply("again")).setEnabled(one); m.addSeparator(); self.fill_move(m.addMenu("Verschieben nach")); self.fill_move(m.addMenu("Kopieren nach"), True); X.fill_due(self, m.addMenu("Nachverfolgung")); self.fill_steps(m.addMenu("QuickSteps")); self.fill_cats(m.addMenu("Kategorie")); self.fill_snooze(m.addMenu("Zurückstellen")); m.addActions(self.acts[3:]); m.addSeparator()
-            m.addAction("Termin daraus erstellen", lambda: self.main.event_from_mail(r["id"])).setEnabled(one); m.addAction("Aufgabe daraus erstellen", lambda: self.main.task_from_mail(r["id"])).setEnabled(one); m.addAction("Absender zu Kontakten", lambda: self.main.contact_from_mail(r["id"])).setEnabled(one); m.addSeparator()
+            m.addAction("Termin daraus erstellen", lambda: self.main.event_from_mail(r["id"])).setEnabled(one); m.addAction("Aufgabe daraus erstellen", lambda: self.main.task_from_mail(r["id"])).setEnabled(one); m.addAction(icon("ai"), "Mit KI prüfen", self.main.ai_check); m.addAction("Absender zu Kontakten", lambda: self.main.contact_from_mail(r["id"])).setEnabled(one); m.addSeparator()
             m.addAction("Regel erstellen …", lambda: self.main.rule_from_mail(r["id"])).setEnabled(one); m.addAction("Alle von diesem Absender aufräumen …", lambda: self.sweep(r["sender"])).setEnabled(one); m.addAction("Absender blockieren", lambda: self.block(r["sender"])).setEnabled(one)
             muted = self.s.one("SELECT 1 FROM messages WHERE thread=? AND muted=1", r["thread"]); m.addAction("Unterhaltung wieder beachten" if muted else "Unterhaltung ignorieren", lambda: self.mute(r["thread"], not muted)).setEnabled(one); m.addSeparator()
             m.addAction(icon("print"), "Drucken …", self.print).setEnabled(one); m.addAction("Speichern unter …", self.export); m.addAction("Quelltext anzeigen", self.source).setEnabled(one)

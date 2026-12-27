@@ -10,6 +10,7 @@ COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT D
 
 def migrate(store):
     store.db.execute("CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY, name TEXT, url TEXT, folder_id INT, seen TEXT DEFAULT '[]', error TEXT DEFAULT '')")
+    store.db.execute("CREATE TABLE IF NOT EXISTS hints(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, msgid TEXT DEFAULT '', status TEXT DEFAULT 'wait', rel TEXT DEFAULT '', prio INT DEFAULT 0, title TEXT DEFAULT '', due TEXT DEFAULT '', why TEXT DEFAULT '', task_id INT, tries INT DEFAULT 0, error TEXT DEFAULT '', made INT DEFAULT 0)"); store.db.execute("CREATE INDEX IF NOT EXISTS h_msgid ON hints(msgid)")  # KI-Vorschläge
     for t, c, d in COLUMNS:
         if c not in [r[1] for r in store.all(f"PRAGMA table_info({t})")]:
             store.run(f"ALTER TABLE {t} ADD COLUMN {c} {d}")
@@ -63,13 +64,19 @@ def redundant(store, ids):
 ROBOT = re.compile(r"(?i)^(no[-_.]?reply.*|do[-_.]?not[-_.]?reply.*|mailer-daemon|postmaster|bounces?([-+].*)?|owner-.*|.*-(request|bounces?|owner)|newsletter.*|notifications?|notify|news|marketing|infomail|root|daemon)$")
 
 
+def human(h, sender):
+    """Von einem Menschen geschrieben, keine Liste, kein Automat (nach RFC 3834)"""
+    g = lambda n: mu.hdr(h, n).strip().lower()
+    return bool(mu.valid_address(sender)) and not ROBOT.match(sender.split("@")[0]) and not (g("Auto-Submitted") not in ("", "no") or g("Precedence") in ("bulk", "list", "junk") or any(g(n) for n in ("List-Id", "List-Unsubscribe", "List-Post", "Feedback-ID", "X-Autoreply", "X-Autorespond")) or g("Return-Path") == "<>" or re.search(r"\b(all|oof|autoreply)\b", g("X-Auto-Response-Suppress")))
+
+
 def wants_reply(store, mid, acc, mine):
     """Nur Menschen antworten, die mir direkt geschrieben haben (nach RFC 3834)."""
     m = store.one("SELECT m.*,f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=? AND m.deleted=0", mid)
-    if not m or m["role"] in ("junk", "trash", "drafts", "sent") or not mu.valid_address(m["sender"]) or m["sender"] in mine or ROBOT.match(m["sender"].split("@")[0]):
+    if not m or m["role"] in ("junk", "trash", "drafts", "sent") or m["sender"] in mine:
         return None
-    h = mu.parse(store.raw(mid)); g = lambda n: mu.hdr(h, n).strip().lower()
-    if g("Auto-Submitted") not in ("", "no") or g("Precedence") in ("bulk", "list", "junk") or any(g(n) for n in ("List-Id", "List-Unsubscribe", "List-Post", "Feedback-ID", "X-Autoreply", "X-Autorespond")) or g("Return-Path") == "<>" or re.search(r"\b(all|oof|autoreply)\b", g("X-Auto-Response-Suppress")):
+    h = mu.parse(store.raw(mid))
+    if not human(h, m["sender"]):
         return None
     to = {a.lower() for _, a in mu.split_addresses(mu.hdr(h, "To")) + mu.split_addresses(mu.hdr(h, "Cc"))}
     return m if acc["email"].lower() in to else None

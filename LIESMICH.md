@@ -9,7 +9,7 @@ Die Dateien liegen auf der Projektseite: bei veröffentlichten Versionen unter �
 ### CachyOS und Arch Linux
 
 ```
-sudo pacman -U zugpost-0.11.1-1-any.pkg.tar.zst
+sudo pacman -U zugpost-0.12.0-1-any.pkg.tar.zst
 sudo pacman -S --needed hunspell hunspell-de hunspell-en_us espeak-ng sound-theme-freedesktop libpst
 ```
 
@@ -19,7 +19,7 @@ Entfernen: `sudo pacman -R zugpost`. Daten: `~/.local/share/zugpost`
 
 ### Windows 10 und 11
 
-`Zugpost-0.11.1-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
+`Zugpost-0.12.0-Windows.exe` starten. Administratorrechte sind nicht nötig. Zugpost ist nicht mit einem kostenpflichtigen Zertifikat signiert, deshalb warnt Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“. Tu das nur bei der Datei von deiner eigenen Projektseite.
 
 Als Standard für E-Mail-Links: Windows-Einstellungen > Apps > Standard-Apps > Zugpost.
 
@@ -27,7 +27,7 @@ Entfernen: Einstellungen > Apps. Daten: `%LOCALAPPDATA%\Zugpost`
 
 ### macOS
 
-`Zugpost-0.11.1-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
+`Zugpost-0.12.0-macOS-AppleSilicon.dmg` öffnen und Zugpost in den Ordner „Programme“ ziehen. Die Datei läuft auf Macs mit Apple-Chip (M1 und neuer), nicht auf Intel-Macs. Zugpost ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS deshalb: Systemeinstellungen > Datenschutz & Sicherheit, dort „Dennoch öffnen“.
 
 Entfernen: Zugpost aus „Programme“ löschen. Daten: `~/Library/Application Support/Zugpost`
 
@@ -159,6 +159,23 @@ Nur zum Lesen: outlook.com > Kalendereinstellungen > Freigegebene Kalender > Kal
 - Mails: Einstellungen > Daten > Maildir-Ordner importieren (`~/.local/share/evolution/mail/local`)
 - Kalender: in Evolution als `.ics` speichern, in Zugpost unter Kalender > … > Importieren
 - Kontakte: in Evolution als vCard speichern, in Zugpost unter Kontakte > Importieren
+
+## Neu in 0.12: KI-Assistent (PC)
+
+Der KI-Assistent prüft neue Mails, in denen du persönlich angesprochen bist, schätzt die Wichtigkeit ein und schlägt Aufgaben vor. Er ist ab Werk aus. Einschalten: Einstellungen > KI-Assistent.
+
+- **Wann wird geprüft?** Die Mail geht nur an dich, oder dein Name steht im neu geschriebenen Text. Newsletter, automatische Mails, Einladungen, Junk und verschlüsselte Mails gehen nie an die KI. Als privat oder vertraulich gekennzeichnete Mails auch nicht, das lässt sich ändern.
+- **Welche Konten?** Nur die, die du anhakst. Bei Firmenmails muss die Firma zugestimmt haben.
+- **Vorschläge** stehen über der Mail, unter „KI-Vorschläge“ im Ordnerbereich und oben bei den Aufgaben. Auf Wunsch legt Zugpost die Aufgaben automatisch an. Stehst du nur in Kopie, bleibt es beim Vorschlag.
+- **Claude:** braucht einen API-Schlüssel von platform.claude.com mit eigenem Guthaben, ein Claude-Abo gilt dafür nicht. Übertragen werden Absendername, Betreff, Datum, Text, ein Stück der zitierten Nachricht, Namen der Anhänge, dein Name und Titel offener Aufgaben aus derselben Unterhaltung. Die Monatsgrenze steht auf 2 USD.
+- **Lokale KI:** Ollama mit einem installierten Modell, im eigenen Netz. Nichts geht ins Internet.
+- Die KI kann nichts senden, löschen oder verschieben. Sie kann sich irren, wichtige Mails also weiter selbst lesen.
+
+## Schnellaktionen in der Mailliste (0.12, PC)
+
+Fährst du mit der Maus über eine Mail, erscheinen neben dem Datum vier Symbole: gelesen oder ungelesen, kennzeichnen, anheften, löschen. Die geöffnete Mail bleibt dabei geöffnet. Löschen macht Strg+Z rückgängig, außer im Papierkorb. Abschalten: Einstellungen > Ansicht.
+
+Im Ordnerbereich wird der Ordner unter der Maus hervorgehoben. Ein Hinweis nennt die Zahl der Mails, der Knopf mit den drei Punkten öffnet das Ordnermenü.
 
 ## Behoben in 0.11.1
 
