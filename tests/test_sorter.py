@@ -41,6 +41,9 @@ class Core(B):
     def test_ohne_ki(self):
         s = self.s; s.set("ai_accounts", []); f = self.fold("Bank"); [s.move(i, f) for i in self.bulk(4, ("Bank", "b@bank.example"))]; neu = self.bulk(1, ("Bank", "b@bank.example")); self.bulk(9, ("N", "n@n.example")); ps, rest = S.plan(s, self.a); self.assertEqual([(p["name"], p["senders"][0]["ids"]) for p in ps], [("Bank", neu)]); self.assertEqual(rest, 9); self.assertEqual(self.f.got, [])
 
+    def test_warum(self):
+        s = self.s; self.assertIn("leer", S.why(s, self.a)); self.bulk(6, ("N", "n@n.example"), seen=0); t = S.why(s, self.a); self.assertIn("6 von 6 Mails sind ungelesen", t); self.assertNotIn("nicht eingeschaltet", t); self.assertIn("fand die KI", S.why(s, self.a, True)); s.set("ai_on", False); self.assertIn("nicht eingeschaltet", S.why(s, self.a, True))
+
     def test_vertraulich(self):
         self.f.answer = smart([("", "Kram")]); self.bulk(6, ("G", "g@g.example"), "Streng geheim", extra={"Sensitivity": "Private"}); self.assertEqual(S.plan(self.s, self.a)[0], []); self.assertEqual(self.f.got, [])
 

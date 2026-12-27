@@ -150,6 +150,23 @@ def plan(store, aid, note=lambda t: None, stop=lambda: False, unread=False):
     ps = sorted(out.values(), key=lambda x: (x["name"].lower())); return ps, total - sum(len(g["ids"]) for x in ps for g in x["senders"])
 
 
+def why(store, aid, unread=False):
+    """Warum es keine Vorschläge gibt, in Worten für den Nutzer"""
+    q = "SELECT COUNT(*) FROM messages m WHERE m.folder_id=? AND m.deleted=0"; box = store.folder_by_role(aid, "inbox"); n = store.one(q, box["id"])[0] if box else 0
+    if not n:
+        return "Der Posteingang dieses Kontos ist leer oder noch nicht abgerufen."
+    out = []; new = store.one(q + " AND m.seen=0", box["id"])[0]; free = store.one(q + f" AND NOT ({BUSY})", box["id"], int(not unread))[0]
+    if new and not unread:
+        out.append(f"{new} von {n} Mails sind ungelesen und wurden ausgelassen. Mit dem Häkchen „Auch ungelesene“ zählen sie mit.")
+    if not ai_ready(store, aid):
+        out.append("Die KI ist für dieses Konto nicht eingeschaltet, deshalb kann Zugpost keine neuen Ordner vorschlagen. Einschalten: Einstellungen > KI-Assistent, dort auch das Konto anhaken.")
+    elif free:
+        out.append(f"Für {free} geprüfte Mails fand die KI keinen passenden Ordner. Ein neuer Ordner lohnt sich erst ab {MIN} Mails.")
+    if not free and not (new and not unread):
+        out.append("Alle Mails sind markiert, angeheftet, zurückgestellt oder haben eine offene Aufgabe.")
+    return "Keine Vorschläge. " + " ".join(out)
+
+
 def ensure(store, aid, name):
     """Ordner samt Elternordner anlegen, falls er fehlt; liefert die ID. Läuft im Hintergrund, spricht mit dem Server."""
     name = clean(name); low = {k.lower(): v for k, v in folders(store, aid).items()}

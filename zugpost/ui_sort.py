@@ -34,7 +34,7 @@ class SortDialog(QDialog):
         live = lambda f: lambda x: isValid(self) and self.isVisible() and stop is self.stop and f(x)
 
         def done(r):
-            ps, rest = r; self.b_go.setEnabled(True); self.fill(ps); n = sum(len(g["ids"]) for p in ps for g in p["senders"]); self.st.setText(f"{mails(n)} in {len(ps)} Ordnern vorgeschlagen, {rest} bleiben im Posteingang." if ps else f"Keine Vorschläge. Alle {rest} Mails bleiben im Posteingang. Ein neuer Ordner lohnt sich erst ab {S.MIN} Mails.")
+            ps, rest = r; self.b_go.setEnabled(True); self.fill(ps); n = sum(len(g["ids"]) for p in ps for g in p["senders"]); self.st.setText(f"{mails(n)} in {len(ps)} Ordnern vorgeschlagen, {rest} bleiben im Posteingang." if ps else S.why(self.s, aid, un))
         background(self.s, lambda note: S.plan(self.s, aid, note, lambda: stop.is_set() or self.main.engine.stop.is_set(), un), live(done), live(lambda e: (self.b_go.setEnabled(True), self.st.setText(problem(e)))), live(self.st.setText))
 
     # Baum
