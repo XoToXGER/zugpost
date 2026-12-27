@@ -1,5 +1,4 @@
-**Neu in 0.13**
+**Neu in 0.14**
 
-- **Sortier-Assistent:** Start > Verschieben > Sortieren. Er schlägt passende Ordner vor, legt neue erst nach deiner Bestätigung an und lässt sich rückgängig machen.
-- **Neue Mails einsortieren:** je Ordner automatisch, mit Nachfrage oder gar nicht (Einstellungen > Sortieren).
-- **Updates direkt im Programm:** Hilfe > Auf Updates prüfen.
+- **Assistent beim Anlegen von Konten:** führt Schritt für Schritt durch Google, Microsoft privat und Microsoft 365 in der Firma, mit Links, Kopierknöpfen und einer fertigen Mail an die IT.
+- **Über Google anmelden:** Gmail ohne App-Passwort, auf Wunsch gleich mit Kalender. Vorhandene Konten lassen sich umstellen (Einstellungen > Konten).

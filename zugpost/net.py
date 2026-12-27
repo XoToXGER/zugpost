@@ -162,7 +162,10 @@ def access_token(acc):
             return t[0]
         ref = secret_get(f"oauth-{k}")
         if not ref:
-            raise AuthError("Bitte bei Microsoft neu anmelden (Einstellungen > Konten).")
+            raise AuthError(f"Bitte bei {'Google' if acc['auth'] == 'google' else 'Microsoft'} neu anmelden (Einstellungen > Konten).")
+        if acc["auth"] == "google":
+            from . import gcal
+            t, n = gcal.mail_token(ref); _tokens[k] = (t, time.time() + n); return t
         r = ms_call("token", dict(acc).get("smtp_user") or acc["username"], {"client_id": acc["oauth_client"], "grant_type": "refresh_token", "refresh_token": ref, "scope": MS_SCOPE})
         if "access_token" not in r:
             raise AuthError(ms_text(r, "Anmeldung abgelaufen"))
@@ -226,7 +229,7 @@ def imap_connect(acc):
             c.shutdown()
             raise AuthError("Unverschlüsselte Verbindungen sind nur zum eigenen Rechner erlaubt.")
     try:
-        if acc["auth"] == "microsoft":
+        if acc["auth"] in ("microsoft", "google"):
             tok = xoauth(acc)
             c.authenticate("XOAUTH2", lambda _: tok.encode())
         else:
@@ -238,6 +241,8 @@ def imap_connect(acc):
                 c.authenticate("PLAIN", lambda _: f"\0{acc['username']}\0{pw}".encode())
     except imaplib.IMAP4.error as e:
         c.shutdown()
+        if acc["auth"] == "google":
+            raise AuthError(f"Google hat {acc['username']} nicht angenommen. Hast du dich im Browser mit genau diesem Konto angemeldet?")
         raise AuthError(f"Anmeldung abgelehnt: {str(e).strip(chr(39) + 'b')[:200]}")
     c.capability_set = set(" ".join(x.decode() for x in c.capability()[1]).upper().split())
     return c
@@ -671,7 +676,7 @@ def smtp_connect(acc):
     if s.has_extn("auth"):
         try:
             me = dict(acc).get("smtp_user") or acc["username"]
-            if acc["auth"] == "microsoft":
+            if acc["auth"] in ("microsoft", "google"):
                 tok = xoauth(acc, me)
                 s.auth("XOAUTH2", lambda ch=None: tok if ch is None else "", initial_response_ok=True)
             else:

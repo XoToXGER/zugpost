@@ -346,7 +346,8 @@ class Main(QMainWindow):
         self.ribbons and not self.t_rib.isActive() and self.t_rib.start()
 
     def add_account(self):
-        if AccountDialog(self).exec():
+        from .ui_setup import add
+        if add(self):
             self.mail.refresh(); self.engine.sync()
 
     def add_shared(self):
@@ -842,8 +843,8 @@ def main():
         def welcome():
             from .ui_backup import first_question
             a.mailto or first_question(w)
-            if not s.one("SELECT 1 FROM accounts WHERE kind='imap'") and AccountDialog(w).exec():
-                w.mail.refresh(); w.engine.sync()
+            if not s.one("SELECT 1 FROM accounts WHERE kind='imap'"):
+                w.add_account()
         a.probe or QTimer.singleShot(300, welcome)
     else:
         w.engine.offline = True

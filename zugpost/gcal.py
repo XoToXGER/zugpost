@@ -15,6 +15,7 @@ AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 SCOPES = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"]
+MAIL = "https://mail.google.com/"
 CONTENT = ("summary", "location", "description", "start", "end", "allday", "tz", "rrule", "exdates", "recurrence_id", "reminder", "status", "private", "category", "attendees")
 
 
@@ -237,9 +238,9 @@ def access(acc, fresh=False):
 
 class Login:
     """Anmeldung im Browser mit PKCE und lokaler Rückleitung."""
-    def __init__(self, client_id, client_secret, hint=""):
+    def __init__(self, client_id, client_secret, hint="", mail=False):
         from http.server import BaseHTTPRequestHandler, HTTPServer
-        self.id, self.secret, self.state, self.verifier, self.result, self.cancelled = client_id, client_secret, secrets.token_urlsafe(24), secrets.token_urlsafe(64), None, False; me = self
+        self.id, self.secret, self.state, self.verifier, self.result, self.cancelled, self.mail = client_id, client_secret, secrets.token_urlsafe(24), secrets.token_urlsafe(64), None, False, mail; me = self
 
         class H(BaseHTTPRequestHandler):
             def do_GET(h):
@@ -253,7 +254,7 @@ class Login:
                 pass
         self.srv = HTTPServer(("127.0.0.1", 0), H); self.srv.timeout = 1; self.redirect = f"http://127.0.0.1:{self.srv.server_port}"
         ch = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip("=")
-        self.url = AUTH + "?" + urllib.parse.urlencode({"client_id": client_id, "redirect_uri": self.redirect, "response_type": "code", "scope": " ".join(SCOPES), "code_challenge": ch, "code_challenge_method": "S256", "state": self.state, "access_type": "offline", "prompt": "consent", **({"login_hint": hint} if hint else {})})
+        self.url = AUTH + "?" + urllib.parse.urlencode({"client_id": client_id, "redirect_uri": self.redirect, "response_type": "code", "scope": " ".join(SCOPES + [MAIL] * mail), "code_challenge": ch, "code_challenge_method": "S256", "state": self.state, "access_type": "offline", "prompt": "consent", **({"login_hint": hint} if hint else {})})
 
     def wait(self, seconds=600):
         end = time.time() + seconds
@@ -270,8 +271,10 @@ class Login:
             r = request("POST", TOKEN, form=dict(client_id=self.id, client_secret=self.secret, code=self.result[1], code_verifier=self.verifier, grant_type="authorization_code", redirect_uri=self.redirect))
         except GError as e:
             raise GAuthError(f"Die Anmeldung ist fehlgeschlagen: {e.message or e.reason}") from None
-        miss = [x for x in SCOPES if x not in r.get("scope", "").split()]
-        if miss:
+        have = r.get("scope", "").split(); r["calendar"] = all(x in have for x in SCOPES)
+        if self.mail and MAIL not in have:
+            raise GAuthError("Der Zugriff auf Gmail fehlt. Bitte noch einmal anmelden und bei Google das Häkchen für E-Mail setzen.")
+        if not self.mail and not r["calendar"]:
             raise GAuthError("Es fehlt eine Berechtigung. Bitte noch einmal verbinden und bei Google beide Häkchen für den Kalender setzen.")
         if not r.get("refresh_token"):
             raise GAuthError("Google hat keine dauerhafte Anmeldung geliefert. Bitte noch einmal verbinden.")
@@ -296,8 +299,35 @@ def connect(s, client_id, client_secret, tokens):
     s.set("google_accounts", sorted(set(s.get("google_accounts", [])) | {acc})); return acc, ok
 
 
+def client(s):
+    """Schon hinterlegte Zugangsdatei von Google: (ID, Geheimnis) oder None"""
+    for k in ["google-client"] + [f"google-{a}" for a in s.get("google_accounts", [])] + [f"oauth-{r[0]}" for r in s.all("SELECT id FROM accounts WHERE auth='google'")]:
+        try:
+            c = json.loads(net.secret_get(k) or ""); return c["client_id"], c["client_secret"]
+        except (ValueError, KeyError, TypeError):
+            pass
+
+
+def save_client(cid, sec):
+    return net.secret_set("google-client", json.dumps(dict(client_id=cid, client_secret=sec)))
+
+
+def mail_token(ref):
+    """Zugang für IMAP und SMTP aus der gespeicherten Anmeldung: (Token, Sekunden)"""
+    c = json.loads(ref)
+    try:
+        r = request("POST", TOKEN, form=dict(client_id=c["client_id"], client_secret=c["client_secret"], refresh_token=c["refresh_token"], grant_type="refresh_token"))
+    except GError as e:
+        if e.reason in ("invalid_grant", "unauthorized_client", "invalid_client", "deleted_client"):
+            raise net.AuthError("Die Google-Anmeldung ist abgelaufen. Bitte neu anmelden: Einstellungen > Konten > Konto bearbeiten > Neu anmelden.") from None
+        raise
+    return r["access_token"], int(r.get("expires_in", 3600))
+
+
 def disconnect(s, acc):
     try:
+        if s.one("SELECT 1 FROM accounts WHERE auth='google' AND lower(username)=lower(?)", acc):
+            raise LookupError  # der Widerruf würde auch die E-Mail abmelden
         request("POST", REVOKE, form={"token": creds(acc)["refresh_token"]}, timeout=10)
     except Exception:
         pass

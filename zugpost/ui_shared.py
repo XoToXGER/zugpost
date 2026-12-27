@@ -7,7 +7,7 @@ from .ui_misc import boxes
 from .ui_settings import PROVIDERS
 
 NO = {"microsoft": "Private Konten bei outlook.com und live.de kennen keine freigegebenen Postfächer. Das gibt es nur bei Microsoft 365 und Exchange, also bei Firmen, Schulen und Vereinen.",
-      "google": "Google öffnet delegierte Postfächer nur im Browser, nicht für Mailprogramme. Du kannst das andere Postfach nur als eigenes Konto mit App-Passwort einrichten."}
+      "google": "Google öffnet delegierte Postfächer nur im Browser, nicht für Mailprogramme. Du kannst das andere Postfach nur als eigenes Konto einrichten."}
 
 
 def owners(s):

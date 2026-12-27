@@ -2,7 +2,7 @@ import json, os, re, time, webbrowser
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from . import APP, VERSION, extras, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_sort
+from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_sort
 from .ui_common import *
 from .ui_misc import boxes
 
@@ -12,10 +12,11 @@ PROVIDERS = {"google": ("Google Mail", ("gmail.com", "googlemail.com")), "micros
 
 
 class AccountDialog(QDialog):
-    def __init__(self, main, acc=None):
-        super().__init__(main); self.main, self.s, self.acc = main, main.store, dict(acc) if acc else {}; a = self.acc; self.setWindowTitle("Konto bearbeiten" if acc else "E-Mail-Konto hinzufügen"); self.resize(560, 560); v = QVBoxLayout(self); f = QFormLayout(); v.addLayout(f); self.w = {}
+    def __init__(self, main, acc=None, preset=None):
+        super().__init__(main); self.main, self.s, self.acc = main, main.store, dict(acc) if acc else {}; a = self.acc; self.glogin = None; self.fresh = False; self.setWindowTitle("Konto bearbeiten" if acc else "E-Mail-Konto hinzufügen"); self.resize(560, 560); v = QVBoxLayout(self); f = QFormLayout(); v.addLayout(f); self.w = {}
         L = lambda k, t, ph="", d="": (self.w.__setitem__(k, QLineEdit(str(a.get(k) or d), placeholderText=ph)), f.addRow(t, self.w[k]))
-        L("realname", "Dein Name"); L("email", "E-Mail-Adresse", "name@example.org"); self.prov = combo([("", "Automatisch erkennen")] + [(k, v[0]) for k, v in PROVIDERS.items()] + [("other", "Anderer Anbieter")], ""); f.addRow("Anbieter", self.prov); self.auth = combo([("password", "Passwort oder App-Passwort"), ("microsoft", "Microsoft-Anmeldung (OAuth)")], a.get("auth", "password")); f.addRow("Anmeldung", self.auth); self.pw = QLineEdit(echoMode=QLineEdit.Password); self.pw.setPlaceholderText("unverändert lassen" if acc else ""); f.addRow("Passwort", self.pw); self.f, self.auto, self.warned = f, None, False
+        L("realname", "Dein Name"); L("email", "E-Mail-Adresse", "name@example.org"); self.prov = combo([("", "Automatisch erkennen")] + [(k, v[0]) for k, v in PROVIDERS.items()] + [("other", "Anderer Anbieter")], ""); f.addRow("Anbieter", self.prov); self.auth = combo([("password", "Passwort oder App-Passwort"), ("google", "Über Google anmelden"), ("microsoft", "Über Microsoft anmelden")], a.get("auth", "password")); f.addRow("Anmeldung", self.auth); self.pw = QLineEdit(echoMode=QLineEdit.Password); self.pw.setPlaceholderText("unverändert lassen" if acc else ""); f.addRow("Passwort", self.pw); self.f, self.auto, self.warned = f, None, False
+        self.relog = QCheckBox("Beim Speichern neu anmelden"); f.addRow("", self.relog); self.gfile = QPushButton("Zugangsdatei von Google wählen …"); self.gfile.setMaximumWidth(290); self.gfile.clicked.connect(self.pick_client); f.addRow("", self.gfile); self.gcal = QCheckBox("Auch den Google-Kalender verbinden"); self.gcal.setChecked(not acc or a.get("email") in self.s.get("google_accounts", [])); f.addRow("", self.gcal)
         self.w["email"].textChanged.connect(self.known); self.w["email"].editingFinished.connect(self.guess); self.prov.currentIndexChanged.connect(self.known); self.link = QPushButton("App-Passwort bei Google erstellen …"); self.link.setMaximumWidth(290); self.link.clicked.connect(lambda: webbrowser.open("https://myaccount.google.com/apppasswords")); f.addRow("", self.link)
         last = self.s.one("SELECT oauth_client FROM accounts WHERE oauth_client!='' LIMIT 1"); self.client = QLineEdit(a.get("oauth_client") or (last[0] if last else ""), placeholderText="Anwendungs-ID aus Microsoft Entra, siehe Anleitung"); f.addRow("Client-ID", self.client); self.hint = label("", "dim", True); self.hint.setTextInteractionFlags(Qt.TextSelectableByMouse); f.addRow("", self.hint); self.auth.currentIndexChanged.connect(self.show_auth)
         self.srv = {}
@@ -23,6 +24,11 @@ class AccountDialog(QDialog):
             h = QHBoxLayout(); x = self.srv[p] = (QLineEdit(a.get(p + "_host") or ""), QSpinBox(minimum=1, maximum=65535, value=a.get(p + "_port") or d), combo(SEC, a.get(p + "_sec", "ssl"))); h.addWidget(x[0], 1); h.addWidget(x[1]); h.addWidget(x[2]); w = QWidget(); w.setLayout(h); h.setContentsMargins(0, 0, 0, 0); f.addRow(t, w); self.rows = getattr(self, "rows", []) + [w]
         L("username", "Benutzername", "meist die E-Mail-Adresse"); self.rows.append(self.w["username"]); self.more = QCheckBox("Serverdaten anzeigen"); self.more.toggled.connect(self.show_servers); f.insertRow(f.getWidgetPosition(self.rows[0])[0], "", self.more); L("name", "Kontoname"); self.days = combo([(30, "1 Monat"), (90, "3 Monate"), (365, "1 Jahr"), (0, "Alles")], a.get("sync_days", 90)); f.addRow("Nachrichten laden", self.days); self.sent = QCheckBox("Gesendete Nachrichten im Ordner „Gesendet“ ablegen"); self.sent.setChecked(bool(a.get("save_sent", 1))); f.addRow("", self.sent)
         self.sig = QPlainTextEdit(a.get("signature", "")); self.sig.setMaximumHeight(90); f.addRow("Signatur", self.sig); self.msg = label("", wrap=True); v.addWidget(self.msg); self.bb = boxes(self, "Prüfen und speichern"); v.addWidget(self.bb); self.more.setChecked(True); self.show_auth()
+        if preset:  # vom Einrichtungs-Assistenten
+            self.known(); pick(self.prov, preset["prov"]); pick(self.auth, preset["auth"]); preset.get("client") and self.client.setText(preset["client"])
+            if preset.get("m365"):
+                h, p, x = self.srv["smtp"]; h.setText("smtp.office365.com"); p.setValue(587); pick(x, "starttls")
+            self.f.setRowVisible(self.prov, False); self.show_auth()
 
     def show_servers(self, on):
         [self.f.setRowVisible(w, on) for w in self.rows]
@@ -32,9 +38,9 @@ class AccountDialog(QDialog):
         d = self.w["email"].text().strip().split("@")[-1].lower(); return self.prov.currentData() or next((k for k, v in PROVIDERS.items() if d in v[1]), "")
 
     def show_auth(self, *_):
-        ms = self.auth.currentData() == "microsoft"; self.pw.setEnabled(not ms); p = self.provider(); self.f.setRowVisible(self.client, ms); self.f.setRowVisible(self.auth, ms or p in ("", "other", "microsoft")); self.f.setRowVisible(self.link, p == "google" and not ms)
+        ms = self.auth.currentData() == "microsoft"; go = self.auth.currentData() == "google"; self.f.setRowVisible(self.pw, not ms and not go); p = self.provider(); self.f.setRowVisible(self.client, ms); self.f.setRowVisible(self.auth, ms or go or p in ("", "other", "microsoft", "google")); self.f.setRowVisible(self.link, p == "google" and not ms and not go); self.f.setRowVisible(self.gfile, go); self.f.setRowVisible(self.gcal, go); self.f.setRowVisible(self.relog, bool(self.acc) and (ms or go)); self.gfile.setText("Andere Zugangsdatei wählen …" if go and gcal.client(self.s) else "Zugangsdatei von Google wählen …")
         self.f.labelForField(self.pw).setText("App-Passwort" if p in ("google", "icloud") else "Passwort"); self.pw.setPlaceholderText("unverändert lassen" if self.acc else "16 Buchstaben von Google" if p == "google" else "")
-        self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Bei einem Firmenkonto bekommst du die Client-ID von deiner IT. Privat brauchst du einmalig eine eigene, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else {"google": "Google Mail erkannt, die Server sind schon eingetragen. Google nimmt hier nicht dein normales Passwort, sondern ein App-Passwort. Dafür muss die Bestätigung in zwei Schritten eingeschaltet sein.", "icloud": "iCloud erkannt, die Server sind schon eingetragen. Apple verlangt ein app-spezifisches Passwort (account.apple.com > Anmeldung und Sicherheit).",
+        self.hint.setText("Microsoft-Konten erlauben keine Anmeldung per Passwort. Bei einem Firmenkonto bekommst du die Client-ID von deiner IT. Privat brauchst du einmalig eine eigene, die dann für alle deine Microsoft-Konten gilt. Außerdem muss IMAP auf outlook.com eingeschaltet sein. Die Schritte stehen in der LIESMICH-Datei." if ms else ("Zum Speichern öffnet sich der Browser, und du meldest dich bei Google an. Google warnt vor einer nicht geprüften App: Das ist deine eigene. Über „Erweitert“ geht es weiter. Setze dann alle Häkchen." if gcal.client(self.s) else "Dafür brauchst du einmalig eine Zugangsdatei von Google. Der Assistent unter Datei > Konto hinzufügen führt dich dorthin.") if go else {"google": "Google Mail erkannt, die Server sind schon eingetragen. Google nimmt hier nicht dein normales Passwort, sondern ein App-Passwort. Dafür muss die Bestätigung in zwei Schritten eingeschaltet sein. Ohne App-Passwort geht es mit „Über Google anmelden“.", "icloud": "iCloud erkannt, die Server sind schon eingetragen. Apple verlangt ein app-spezifisches Passwort (account.apple.com > Anmeldung und Sicherheit).",
                            "gmx": "GMX erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein.", "webde": "WEB.DE erkannt, die Server sind schon eingetragen. Schalte in den Einstellungen des Postfachs den Zugriff über POP3/IMAP ein."}.get(p, ""))
 
     def fill(self, r, k):
@@ -44,7 +50,7 @@ class AccountDialog(QDialog):
             return False
         for i, p in ((0, "imap"), (3, "smtp")):
             self.srv[p][0].setText(r[i]); self.srv[p][1].setValue(r[i + 1]); pick(self.srv[p][2], r[i + 2])
-        self.auto = tuple(r); ms = k == "microsoft" or "office365" in r[0] or "outlook" in r[0]; pick(self.auth, "microsoft" if ms else "password"); self.sent.setChecked(not (ms or "gmail" in r[0])); return True
+        self.auto = tuple(r); ms = k == "microsoft" or "office365" in r[0] or "outlook" in r[0]; pick(self.auth, "microsoft" if ms else "google" if k == "google" and gcal.client(self.s) else "password"); self.sent.setChecked(not (ms or "gmail" in r[0])); return True
 
     def known(self, *_):
         """Bekannte Anbieter sofort beim Tippen erkennen, ohne Netz."""
@@ -81,8 +87,13 @@ class AccountDialog(QDialog):
         if d["auth"] == "microsoft":
             if not d["oauth_client"]:
                 self.msg.setText("Bitte die Client-ID eintragen."); return
-            if not net.secret_get(f"oauth-{tid}") or d["oauth_client"] != self.acc.get("oauth_client"):
+            if not net.secret_get(f"oauth-{tid}") or d["oauth_client"] != self.acc.get("oauth_client") or self.relog.isChecked() or self.acc.get("auth") == "google":
                 self.ms_login(); return
+        elif d["auth"] == "google":
+            if not gcal.client(self.s):
+                self.msg.setText("Bitte zuerst die Zugangsdatei von Google wählen."); return
+            if tid == "neu" or self.acc.get("auth") != "google" or self.relog.isChecked() or d["username"] != self.acc.get("username") or not net.secret_get(f"oauth-{tid}"):
+                self.google_login(); return
         elif self.pw.text():
             if "gmail" in d["imap_host"] and not re.fullmatch(r"[a-z]{16}", self.pw.text().replace(" ", "").replace("\xa0", "").lower()) and not self.warned:
                 self.warned = True; self.msg.setText("Das sieht nicht nach einem App-Passwort aus. Es besteht aus 16 Buchstaben und kommt von der Google-Seite, die der Knopf oben öffnet. Dein normales Google-Passwort lehnt Google hier ab. Zum Weitermachen trotzdem noch einmal auf „Prüfen und speichern“ klicken."); return
@@ -90,6 +101,32 @@ class AccountDialog(QDialog):
         elif not self.acc:
             self.msg.setText("Bitte das Passwort eintragen."); return
         self.check()
+
+    def pick_client(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Zugangsdatei von Google", self.s.get("save_dir", os.path.expanduser("~")), "Zugangsdatei (*.json)")
+        if f:
+            try:
+                gcal.save_client(*gcal.read_client(f)); self.show_auth(); self.msg.setText("Die Zugangsdatei ist hinterlegt.")
+            except gcal.GAuthError as e:
+                self.msg.setText(str(e))
+
+    def google_login(self):
+        c = gcal.client(self.s); lo = self.glogin = gcal.Login(*c, self.pend["username"], True); self.bb.setEnabled(False); self.msg.setText(f"Melde dich im Browser mit {self.pend['username']} an. Zugpost wartet auf die Bestätigung …"); webbrowser.open(lo.url)
+
+        def done(t):
+            if self.closed:
+                return
+            self.fresh = t; self.old_oauth = net.secret_get(f"oauth-{self.pend['id']}"); net._memory[f"oauth-{self.pend['id']}"] = json.dumps(dict(client_id=c[0], client_secret=c[1], refresh_token=t["refresh_token"])); self.check()
+        background(self.s, lambda _: lo.wait(), done, self.failed)
+
+    def link_calendar(self):
+        """Dieselbe Anmeldung für den Kalender benutzen"""
+        t, main, s = self.fresh, self.main, self.s
+        if not t or not self.gcal.isChecked():
+            return
+        if not t["calendar"]:
+            tell(main, "Google-Kalender", "Die E-Mail ist eingerichtet. Für den Kalender fehlt noch die Berechtigung: Melde dich noch einmal an und setze bei Google auch die Häkchen für den Kalender."); return
+        c = gcal.client(s); background(s, lambda _: gcal.connect(s, *c, t), lambda r: (s.set("google_error", ""), main.engine.google()), lambda e: tell(main, "Google-Kalender", "Die E-Mail ist eingerichtet, der Kalender noch nicht. Ist bei Google die „Google Calendar API“ eingeschaltet?\n\n" + str(e)))
 
     def ms_login(self):
         self.msg.setText("Anmeldung wird vorbereitet …")
@@ -108,14 +145,19 @@ class AccountDialog(QDialog):
     closed = False
 
     def done(self, r):
-        self.closed = True; super().done(r)
+        self.closed = True
+        if self.glogin:
+            self.glogin.cancelled = True
+        super().done(r)
         if not r:
             net._memory.pop("pw-neu", None); net._memory.pop("oauth-neu", None)
             if self.acc and self.pw.text() and getattr(self, "old", None):
                 net._memory[f"pw-{self.acc['id']}"] = self.old
+            if self.acc and self.fresh:
+                net._memory[f"oauth-{self.acc['id']}"] = self.old_oauth or ""; net._tokens.pop(self.acc["id"], None)
 
     def failed(self, e):
-        self.bb.setEnabled(True); self.msg.setText(net.friendly(e))
+        self.bb.setEnabled(True); self.msg.setText(str(e) if isinstance(e, (gcal.GAuthError, gcal.GError)) else net.friendly(e))
 
     def check(self):
         self.bb.setEnabled(False); self.msg.setText("Verbindung wird geprüft …"); d = self.pend; net._tokens.pop(d["id"], None)
@@ -136,7 +178,7 @@ class AccountDialog(QDialog):
                     stored = net.secret_set(f"{k}-{i}", v) and stored
             if not stored:
                 tell(self, "Schlüsselbund", "Das Passwort konnte nicht im System-Schlüsselbund gespeichert werden und gilt nur bis zum Beenden. Richte KWallet oder GNOME-Schlüsselbund ein, damit Zugpost es sich merkt.", True)
-            QDialog.accept(self)
+            QDialog.accept(self); d["auth"] == "google" and self.link_calendar()
         background(self.s, t, good, self.failed)
 
 
@@ -403,7 +445,12 @@ class Settings(QDialog):
 
         def edit(new=False):
             a = None if new else self.s.one("SELECT * FROM accounts WHERE id=?", self.cur(w) or 0)
-            if (new or a) and (SharedDialog if a and a["owner"] else AccountDialog)(self.main, a).exec():
+            if new:
+                from .ui_setup import add
+                n = self.s.one("SELECT COUNT(*) FROM accounts")[0]; add(self.main); fill()
+                if self.s.one("SELECT COUNT(*) FROM accounts")[0] != n:
+                    self.main.mail.refresh(); self.main.engine.sync()
+            elif a and (SharedDialog if a and a["owner"] else AccountDialog)(self.main, a).exec():
                 fill(); self.main.mail.refresh(); self.main.engine.sync()
 
         def shared():
