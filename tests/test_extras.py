@@ -252,7 +252,7 @@ class Fenster(unittest.TestCase):
         w.compose(to="a@x.de"); c = w.last_window; f = lambda n: next(b for b in c.ribbon.buttons if b.cmd.name == n); f("Wichtigkeit: hoch").click(); self.assertEqual(c.importance, 1); self.assertTrue(f("Wichtigkeit: hoch").isChecked()); f("Wichtigkeit: hoch").click(); self.assertEqual(c.importance, 0); f("Übermittlungsbestätigung").click(); self.assertTrue(c.opts["dsn"]); f("Bcc").click(); self.assertTrue(c.bcc.isVisible()); R.manual(w); [d.close() for d in w.findChildren(QDialog)]
         for k in (2, 3, 4):
             w.go(k); QTest.qWait(60)
-        t = s.insert("tasks", title="Band"); w.go(3); w.tasks.refresh(); w.tasks.t.selectRow(0); QTest.qWait(80); next(b for b in w.ribbons[3].buttons if b.cmd.name == "Erledigt").click(); self.assertEqual(s.one("SELECT done FROM tasks WHERE id=?", t)[0], 1); s.run("DELETE FROM tasks")
+        t = s.insert("tasks", title="Band"); w.go(3); w.tasks.refresh(); w.tasks.t.selectRow(0); b = next(b for b in w.ribbons[3].buttons if b.cmd.name == "Erledigt"); [QTest.qWait(20) for _ in range(250) if not b.isEnabled()]; b.click(); self.assertEqual(s.one("SELECT done FROM tasks WHERE id=?", t)[0], 1); s.run("DELETE FROM tasks")
 
     def test_kontoerkennung(self):
         d = ui_settings.AccountDialog(self.w); h = lambda: (d.srv["imap"][0].text(), d.srv["smtp"][0].text(), d.auth.currentData()); d.show()
