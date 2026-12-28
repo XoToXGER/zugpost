@@ -4,7 +4,7 @@ from PySide6.QtCore import QDate, QPoint, QRect, QRectF, Qt, QTime, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QColorDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, mailutil as mu, ui_extra as X
+from . import bezug, extras, gcal, ical, mailutil as mu, ui_extra as X
 from .ui_common import *
 
 WD = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
@@ -268,6 +268,7 @@ class EventDialog(QDialog):
         P = {"ACCEPTED": "zugesagt", "DECLINED": "abgelehnt", "TENTATIVE": "mit Vorbehalt"}
         if self.at:
             f.addRow("Antworten", label("\n".join(f"{a.get('name') or a['email']}: {P.get(a.get('partstat'), 'offen')}" for a in self.at[:12]), "dim"))
+        self.link = X.mail_line(self, page.main, e if e.get("mail") else None); self.link and f.addRow("Mail", self.link)
         self.desc = QPlainTextEdit(e["description"]); v.addWidget(self.desc, 1); self.desc.setPlaceholderText("Beschreibung"); bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel); bb.button(QDialogButtonBox.Save).setText("Speichern"); bb.button(QDialogButtonBox.Cancel).setText("Abbrechen"); bb.accepted.connect(self.ok); bb.rejected.connect(self.reject); v.addWidget(bb); self.title.setFocus()
 
     def online(self):
@@ -327,7 +328,7 @@ class EventDialog(QDialog):
                       attendees=[{**old.get(m.lower(), {"partstat": "NEEDS-ACTION"}), "email": m, "name": n or old.get(m.lower(), {}).get("name", "")} for n, m in mu.split_addresses(self.who.text())], description=self.desc.toPlainText()); self.accept()
 
 
-FIELDS = ("calendar_id", "uid", "summary", "location", "description", "start", "end", "allday", "tz", "rrule", "exdates", "recurrence_id", "reminder", "status", "private", "category", "organizer", "attendees", "sequence", "partstat", "reminded")
+FIELDS = ("calendar_id", "uid", "summary", "location", "description", "start", "end", "allday", "tz", "rrule", "exdates", "recurrence_id", "reminder", "status", "private", "category", "organizer", "attendees", "sequence", "partstat", "reminded") + bezug.KEYS
 
 
 class CalendarPage(QWidget):
@@ -494,7 +495,7 @@ class CalendarPage(QWidget):
         a, b = self.local_times(e); t = f"{DAYS[a.weekday()]}, {a:%d.%m.%Y}" + ("" if e["allday"] else f", {a:%H:%M} bis {b:%H:%M} Uhr"); return t + (" (Serie)" if e["rrule"] else "")
 
     def tip(self, o):
-        return f"{o.e['summary']}\n" + ("ganztägig" if o.allday else f"{o.a:%H:%M}–{o.b:%H:%M}") + (f"\n{o.e['location']}" if o.e["location"] else "") + (f"\n{o.e['description'][:300]}" if o.e["description"] else "")
+        return f"{o.e['summary']}\n" + ("ganztägig" if o.allday else f"{o.a:%H:%M}–{o.b:%H:%M}") + (f"\n{o.e['location']}" if o.e["location"] else "") + (f"\n{o.e['description'][:300]}" if o.e["description"] else "") + (f"\nMail: {o.e['mail']}" if o.e["id"] and o.e["mail"] else "")
 
     def conflicts(self, e):
         a, b = self.local_times(e)
@@ -691,6 +692,8 @@ class CalendarPage(QWidget):
         m = QMenu(self); ro = self.readonly(o); m.addAction("Öffnen", lambda: self.edit(o))
         if u := ical.meeting(o.e):
             m.addAction(u[0], lambda: QDesktopServices.openUrl(QUrl(u[1])))
+        if o.e["id"] and (n := bezug.find(self.s, o.e)):
+            m.addAction(icon("mail"), "Mail dazu öffnen", lambda: self.main.show_message(n["id"]))
         if not ro:
             m.addAction("Duplizieren", lambda: self.duplicate(o)); c = m.addMenu("Kategorie"); [c.addAction(n or "Keine", lambda n=n: (self.s.update("events", o.e["id"], category=n), gcal.touch(self.s, o.e["id"]), self.refresh(), self.synced())) for n in [""] + [r[0] for r in self.s.all("SELECT name FROM categories")]]; m.addSeparator(); m.addAction("Löschen …", lambda: self.delete(o))
         if self.guest(o.e) and gcal.is_google(self.s, o.e["calendar_id"]):

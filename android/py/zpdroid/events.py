@@ -1,9 +1,9 @@
 """Kalender fürs Handy: Zugposts eigene Kalender und die Kalender des Geräts in einer Ansicht."""
 import json, re, uuid
 from datetime import date, datetime, timedelta, timezone
-from zugpost import extras, ical, mailutil as mu
+from zugpost import bezug, extras, ical, mailutil as mu
 
-FIELDS = ("calendar_id", "uid", "summary", "location", "description", "start", "end", "allday", "tz", "rrule", "exdates", "recurrence_id", "reminder", "status", "private", "category", "organizer", "attendees", "sequence", "partstat", "reminded")
+FIELDS = ("calendar_id", "uid", "summary", "location", "description", "start", "end", "allday", "tz", "rrule", "exdates", "recurrence_id", "reminder", "status", "private", "category", "organizer", "attendees", "sequence", "partstat", "reminded") + bezug.KEYS
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 iso = lambda d: d.isoformat(timespec="minutes")
 
@@ -87,12 +87,12 @@ class Cal:
     def get(self, id, key):
         if id[0] == "d":
             r = json.loads(self.b.cal_event(int(id[1:]))); z = timezone.utc if r["allday"] else ical.zone(""); a = datetime.fromtimestamp(int(key) / 1000, z).replace(tzinfo=None); b = a + timedelta(milliseconds=r["duration"])
-            return dict(id=id, key=key, title=r["title"], a=iso(a), b=iso(b), allday=r["allday"], cal=f"d{r['cal']}", loc=r["loc"], desc=r["desc"], rrule=r["rrule"], reminder=r["reminder"], status="free" if r["free"] else "busy", private=False, category="", attendees=r["attendees"], write=r["write"], kind="device", organizer=r["organizer"], color=r["color"], serie=bool(r["rrule"]), **self.there(a, b, "" if r["allday"] else r["tz"]))
+            return dict(id=id, key=key, title=r["title"], a=iso(a), b=iso(b), allday=r["allday"], cal=f"d{r['cal']}", loc=r["loc"], desc=r["desc"], rrule=r["rrule"], reminder=r["reminder"], status="free" if r["free"] else "busy", private=False, category="", attendees=r["attendees"], write=r["write"], kind="device", organizer=r["organizer"], color=r["color"], serie=bool(r["rrule"]), mail=bezug.show(self.s, self.s.one("SELECT * FROM dlinks WHERE event=?", int(id[1:]))), **self.there(a, b, "" if r["allday"] else r["tz"]))
         e = self.s.one("SELECT * FROM events WHERE id=?", int(id[1:]))
         if not e:
             raise Ask("Diesen Termin gibt es nicht mehr.")
         a, b = self.times(dict(e, **(self.shift(e, key) if e["rrule"] and key else {}))); c = self.s.one("SELECT * FROM calendars WHERE id=?", e["calendar_id"])
-        return dict(id=id, key=key, title=e["summary"], a=iso(a), b=iso(b), allday=bool(e["allday"]), cal=f"l{e['calendar_id']}", loc=e["location"], desc=e["description"], rrule=e["rrule"], reminder=e["reminder"], status=e["status"], private=bool(e["private"]), category=e["category"], attendees=json.loads(e["attendees"]), write=c["kind"] == "local", kind=c["kind"], organizer=e["organizer"], color=c["color"], serie=bool(e["rrule"]), **self.there(a, b, "" if e["allday"] else e["tz"]))
+        return dict(id=id, key=key, title=e["summary"], a=iso(a), b=iso(b), allday=bool(e["allday"]), cal=f"l{e['calendar_id']}", loc=e["location"], desc=e["description"], rrule=e["rrule"], reminder=e["reminder"], status=e["status"], private=bool(e["private"]), category=e["category"], attendees=json.loads(e["attendees"]), write=c["kind"] == "local", kind=c["kind"], organizer=e["organizer"], color=c["color"], serie=bool(e["rrule"]), mail=bezug.show(self.s, e), **self.there(a, b, "" if e["allday"] else e["tz"]))
 
     def there(self, a, b, tz):
         """Zeitzone des Termins und seine Zeiten dort, wenn sie von der des Geräts abweicht"""
@@ -144,14 +144,15 @@ class Cal:
                 raise Ask("Einzelne Termine einer Serie lassen sich nicht in einen anderen Kalender verschieben.")
             if self.get(old, v["key"])["rrule"]:
                 first = self.series_start(old); d = b - a; a = datetime.combine(first, a.time()); b = a + d; v = dict(v, a=iso(a), b=iso(b))
-            v = self.back(v, a, b); r = self.save(dict(v, id="", key=""), "all"); self.delete(old, v["key"], "all", True); return r
+            v = self.back(v, a, b); r = self.save(dict(v, id="", key="", link=self.link(old)), "all"); self.delete(old, v["key"], "all", True); return r
+        ln = v.get("link") or bezug.link(self.s, v.get("from"))
         if v["cal"][0] == "d":
-            return self.save_device(v, how, a, b)
+            return self.save_device(v, how, a, b, ln)
         z = ical.local_tz_name()
         n = dict(calendar_id=int(v["cal"][1:]), summary=v["title"].strip() or "(ohne Titel)", location=v["loc"], description=v["desc"], allday=int(v["allday"]), rrule=v.get("rrule", ""), reminder=int(v["reminder"]), status=v["status"], private=int(v["private"]), category=v["category"], attendees=v.get("attendees", []))
         tz = "" if v["allday"] else zone or z; back = lambda d: d.date().isoformat() if v["allday"] else d.replace(tzinfo=ical.zone("")).astimezone(ical.zone(tz)).replace(tzinfo=None).isoformat()
         if not old:
-            i = self.put(dict(n, uid=f"{uuid.uuid4()}@zugpost", start=back(a), end=back(b), tz=tz)); return self.ask_invite(i)
+            i = self.put(dict(n, **ln, uid=f"{uuid.uuid4()}@zugpost", start=back(a), end=back(b), tz=tz)); return self.ask_invite(i)
         e = dict(self.s.one("SELECT * FROM events WHERE id=?", int(old[1:]))); e["attendees"] = json.loads(e["attendees"]); seq = (e["sequence"] or 0) + 1; tz = "" if v["allday"] else zone or e["tz"] or z
         n.update(start=back(a), end=back(b), tz=tz, sequence=seq); other = not v["allday"] and not e["allday"] and ical.zone(tz).key != ical.zone(e["tz"]).key
         if how == "all" or not e["rrule"]:
@@ -180,13 +181,19 @@ class Cal:
             return v
         f = lambda d: iso(d.replace(tzinfo=ical.zone("")).astimezone(ical.zone(z)).replace(tzinfo=None)); return dict(v, a=f(a), b=f(b))
 
-    def save_device(self, v, how, a, b):
+    def link(self, id):
+        r = self.s.one("SELECT * FROM dlinks WHERE event=?" if id[0] == "d" else "SELECT * FROM events WHERE id=?", int(id[1:])); return {k: r[k] for k in bezug.KEYS} if r and r["mail"] else {}
+
+    def save_device(self, v, how, a, b, ln=None):
         ms = lambda d: int(d.replace(tzinfo=timezone.utc if v["allday"] else ical.zone("")).timestamp() * 1000); d = dict(id=int(v["id"][1:]) if v.get("id") else 0, key=int(v.get("key") or 0), cal=int(v["cal"][1:]), title=v["title"].strip() or "(ohne Titel)", loc=v["loc"], desc=v["desc"], allday=v["allday"], begin=ms(a), end=ms(b), rrule=v.get("rrule", ""), reminder=int(v["reminder"]), free=v["status"] == "free", tz="UTC" if v["allday"] else v.get("zone") or ical.local_tz_name(), zone=bool(v.get("zone")), how=how)
         if d["id"] and how == "rest":
             old = json.loads(self.b.cal_event(d["id"])); d["rrule"] = self.rest_rule(old, d["key"], d["rrule"]); d["oldrule"] = self.until(old, d["key"])
         r = json.loads(self.b.cal_save(json.dumps(d)))
         if r.get("error"):
             raise Ask(r["error"])
+        ln = ln or (d["id"] and self.link(v["id"]))
+        if ln and r.get("id"):
+            self.s.run("INSERT OR REPLACE INTO dlinks VALUES(?,?,?,?)", r["id"], *[ln[k] for k in bezug.KEYS])
         return {}
 
     def until(self, old, key):
@@ -231,6 +238,7 @@ class Cal:
             r = json.loads(self.b.cal_save(json.dumps(d)))
             if r.get("error"):
                 raise Ask(r["error"])
+            d["how"] == "all" and self.s.run("DELETE FROM dlinks WHERE event=?", d["id"])
             return {}
         e = self.s.one("SELECT * FROM events WHERE id=?", int(id[1:]))
         if not e:
@@ -315,6 +323,7 @@ class Cal:
         if not known and (st != "DECLINED" or self.s.get("keep_declined", False)):
             for x in evs:
                 x["status"] = {"ACCEPTED": x["status"], "TENTATIVE": "tentative", "DECLINED": "free"}[st]; x["reminder"] = x["reminder"] if x["reminder"] >= 0 else self.s.get("default_reminder", 15); self.put(x, partstat=st)
+        bezug.by_uid(self.s, e["uid"], mid)
         if mu.valid_address(e["organizer"]):
             r = {**e, "attendees": [{"email": me, "name": acc["realname"], "partstat": st}]}; w = {"ACCEPTED": "Zugesagt", "TENTATIVE": "Mit Vorbehalt", "DECLINED": "Abgelehnt"}[st]
             self.m.enqueue(acc, mu.build((acc["realname"], acc["email"]), [("", e["organizer"])], [], [], f"{w}: {e['summary']}", f"{w}: {e['summary']}", calendar=(ical.write_ics([r], "REPLY"), "REPLY")), [e["organizer"]])

@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel,
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QDrag, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import gcal, ical, mailutil as mu, pgp, plat, rules, smime, ui_extra as X, ui_insert as I
+from . import bezug, gcal, ical, mailutil as mu, pgp, plat, rules, smime, ui_extra as X, ui_insert as I
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -526,7 +526,7 @@ class Reader(QWidget):
             self.pre.hide(); self.pre.drop(); self.view.show()
 
     def reset_bars(self):
-        self.aiw = self.sow = None
+        self.aiw = self.sow = self.mdw = None
         while self.bars.count():
             w = self.bars.takeAt(0).widget(); w.hide(); w.deleteLater()
 
@@ -538,6 +538,15 @@ class Reader(QWidget):
             self.bars.removeWidget(self.sow); self.sow.hide(); self.sow.deleteLater(); self.sow = None
         for n, w in self.p.mods.join("reader", self.p.main, self.mid) if self.mid else ():
             setattr(self, n, w); self.bars.insertWidget(0, w)
+        self.made_bar()
+
+    def made_bar(self):
+        """Was aus dieser Mail entstanden ist, mit Weg dorthin"""
+        if getattr(self, "mdw", None):
+            self.bars.removeWidget(self.mdw); self.mdw.hide(); self.mdw.deleteLater(); self.mdw = None
+        skip = self.p.mods.join("covers", self.mid) if self.mid else (); xs = [x for x in bezug.made(self.s, self.mid) if (x["kind"], x["id"]) not in skip] if self.mid else []
+        if xs:
+            n = self.bars.count(); self.bar("\n".join(bezug.text(x) for x in xs[:4]) + (f"\nund {len(xs) - 4} weitere" if len(xs) > 4 else ""), [("Öffnen" if len(xs) == 1 else ("Termin" if x["kind"] == "event" else "Aufgabe") + " öffnen", lambda x=x: self.p.main.open_made(x)) for x in xs[:2]]); self.mdw = self.bars.itemAt(n).widget()
 
     def bar(self, text, buttons=(), kind="bar"):
         w = QFrame(); w.setObjectName(kind); h = QHBoxLayout(w); h.setContentsMargins(16, 6, 12, 6); h.addWidget(label(text, wrap=True), 1)
@@ -697,14 +706,14 @@ class Reader(QWidget):
                     a["partstat"] = st
         g = [r for r in self.s.all("SELECT * FROM events WHERE uid=?", e["uid"]) if gcal.is_google(self.s, r["calendar_id"])]; own = next((r for r in g if r["recurrence_id"] == e["recurrence_id"] and cal.guest(r)), None)
         if own:  # Google kennt die Einladung und antwortet selbst
-            cal.answer(own, st); again(); return
+            cal.answer(own, st); bezug.by_uid(self.s, e["uid"], mid); again(); return
         for r in g:
             gcal.remove(self.s, r["id"])
         cal.remove_uid(e["uid"], None, None, quiet=True)
         if st != "DECLINED" or self.s.get("keep_declined", False):
             for x in evs:
                 x["status"] = {"ACCEPTED": x["status"], "TENTATIVE": "tentative", "DECLINED": "free"}[st]; x["reminder"] = x["reminder"] if x["reminder"] >= 0 else self.s.get("default_reminder", 15); cal.store_event(x, partstat=st)
-        cal.refresh()
+        bezug.by_uid(self.s, e["uid"], mid); cal.refresh()
         if mu.valid_address(e["organizer"]):
             r = {**e, "attendees": [{"email": me, "name": acc["realname"], "partstat": st}]}; w = {"ACCEPTED": "Zugesagt", "TENTATIVE": "Mit Vorbehalt", "DECLINED": "Abgelehnt"}[st]
             self.p.main.enqueue(acc, mu.build((acc["realname"], acc["email"]), [("", e["organizer"])], [], [], f"{w}: {e['summary']}", f"{w}: {e['summary']}", calendar=(ical.write_ics([r], "REPLY"), "REPLY")), [e["organizer"]])
@@ -1049,7 +1058,11 @@ class MailPage(QWidget):
             return
         if x[1]["frole"] == "drafts":
             self.reply("draft"); return
-        w = QDialog(self.main); w.setAttribute(Qt.WA_DeleteOnClose); w.setWindowFlag(Qt.Window); w.setWindowTitle(x[1]["subject"]); w.resize(800, 700); v = QVBoxLayout(w); v.setContentsMargins(0, 0, 0, 0); r = Reader(self); v.addWidget(r); r.show_message(x[1]["id"]); w.show(); self.s.set_flag(x[1]["id"], "seen", True); self.changed()
+        self.window(x[1]["id"]); self.s.set_flag(x[1]["id"], "seen", True); self.changed()
+
+    def window(self, mid, parent=None):
+        """Mail in einem eigenen Fenster; aus einem offenen Dialog heraus gehört es zu diesem und lässt sich daneben lesen"""
+        w = QDialog(parent or self.main); w.setAttribute(Qt.WA_DeleteOnClose); w.setWindowFlag(Qt.Window); w.setWindowTitle(self.s.one("SELECT subject FROM messages WHERE id=?", mid)[0] or "(kein Betreff)"); w.resize(800, 700); v = QVBoxLayout(w); v.setContentsMargins(0, 0, 0, 0); r = Reader(self); v.addWidget(r); r.show_message(mid); w.show(); return w
 
     def toggle_thread(self, t):
         self.model.open ^= {t}; self.reload()
@@ -1080,14 +1093,14 @@ class MailPage(QWidget):
     def move(self, ids, fid, nxt=None):
         if self.s.get("read_on_delete", False) and self.folder_role(fid) == "trash":
             [self.s.set_flag(i, "seen", True) for i in ids]
-        old = [(i, self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) for i in ids]; go = self.next_after() if set(ids) >= set(self.ids()) else None
+        hint = bezug.warn(self.s, ids) if self.folder_role(fid) == "trash" else ""; old = [(i, self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) for i in ids]; go = self.next_after() if set(ids) >= set(self.ids()) else None
         for i in ids:
             self.s.move(i, fid)
         [self.mods.each("moved", i, f, fid) for i, f in old]
         self.undo_stack.append([(i, f) for i, f in old if self.s.one("SELECT 1 FROM messages WHERE id=? AND deleted=0", i)]); self.changed()
         if self.s.get("after_move", "next") == "next":
             self.go(go)
-        self.main.say(f"{len(ids)} verschoben · {keys('Strg+Z')} macht es rückgängig")
+        self.main.say(f"{len(ids)} verschoben · {keys('Strg+Z')} macht es rückgängig" + (f" · {hint}" if hint else ""))
 
     def undo(self):
         if self.undo_stack:
@@ -1122,10 +1135,13 @@ class MailPage(QWidget):
         else:
             self.s.update("messages", mid, pinned=1 - one("pinned")); self.changed(False)
 
+    def linked(self, ids):
+        t = bezug.warn(self.s, ids); return f"\n\n{t}. Termine und Aufgaben bleiben, die Mail lässt sich dort aber nicht mehr öffnen." if t else ""
+
     def delete(self, only=None):
         keep = self.current_id() if only and self.current_id() not in only else None; ids = only or self.all_ids(); final = [i for i in ids if self.folder_role(self.s.one("SELECT folder_id FROM messages WHERE id=?", i)[0]) == "trash" or not self.s.role_folder(self.s.account_of(i)["id"], "trash", False)]
         if final:
-            if not self.s.get("confirm_delete", True) or ask(self, "Endgültig löschen", f"{len(final)} Nachricht(en) endgültig löschen? Das lässt sich nicht rückgängig machen.", "Endgültig löschen", danger=True):
+            if not self.s.get("confirm_delete", True) or ask(self, "Endgültig löschen", f"{len(final)} Nachricht(en) endgültig löschen? Das lässt sich nicht rückgängig machen." + self.linked(final), "Endgültig löschen", danger=True):
                 go = keep or self.next_after()
                 for i in final:
                     self.s.expunge(i)
@@ -1407,5 +1423,5 @@ class MailPage(QWidget):
 
     def empty(self, f):
         ids = [r[0] for r in self.s.all("SELECT id FROM messages WHERE folder_id=? AND deleted=0", f["id"])]
-        if ids and ask(self, "Ordner leeren", f"{len(ids)} Nachricht(en) in „{self.fname(f)}“ endgültig löschen?", "Endgültig löschen", danger=True):
+        if ids and ask(self, "Ordner leeren", f"{len(ids)} Nachricht(en) in „{self.fname(f)}“ endgültig löschen?" + self.linked(ids), "Endgültig löschen", danger=True):
             [self.s.expunge(i) for i in ids]; self.changed()

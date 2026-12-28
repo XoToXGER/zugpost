@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, mailutil as mu, modules, net, plat, rules, ui_extra as X, ui_ribbon as R, update
+from . import APP, VERSION, bezug, extras, gcal, ical, mailutil as mu, modules, net, plat, rules, ui_extra as X, ui_ribbon as R, update
 from .store import Store, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -503,10 +503,20 @@ class Main(QMainWindow):
         r = self.store.one("SELECT * FROM messages WHERE id=?", mid); return r, mu.Content(mu.parse(self.store.raw(mid))).body_text()[:8000]
 
     def event_from_mail(self, mid, **kw):
-        r, t = self.text_of(mid); self.go(1); self.cal.new_event(summary=r["subject"], description=t, **kw)
+        r, t = self.text_of(mid); self.go(1); self.cal.new_event(summary=r["subject"], description=t, **bezug.link(self.store, mid), **kw); self.mail.reader.made_bar()
+
+    def open_made(self, x):
+        """Termin oder Aufgabe öffnen, die aus einer Mail entstanden ist"""
+        r = self.store.one("SELECT * FROM events WHERE id=?" if x["kind"] == "event" else "SELECT * FROM tasks WHERE id=?", x["id"])
+        if not r:
+            self.say("Das gibt es nicht mehr."); self.mail.reader.made_bar()
+        elif x["kind"] == "event":
+            self.go(1); self.cal.goto(self.cal.local_times(r)[0].date())
+        else:
+            self.go(3); self.tasks.edit(r); self.mail.reader.made_bar()
 
     def task_from_mail(self, mid):
-        r, t = self.text_of(mid); self.tasks.edit(None, r["subject"], f"Von {r['sender_name'] or r['sender']}\n\n{t[:2000]}", mid)
+        r, t = self.text_of(mid); self.tasks.edit(None, r["subject"], f"Von {r['sender_name'] or r['sender']}\n\n{t[:2000]}", mid); self.mail.reader.made_bar()
 
     def start_check(self):
         """Nach dem Start still im Hintergrund nach einer neuen Version sehen"""

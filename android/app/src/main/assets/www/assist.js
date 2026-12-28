@@ -30,7 +30,7 @@ const Assist = {
   },
   // Vorschlag im Terminformular zeigen; eingetragen wird erst mit „Speichern“
   cal(x, then) {
-    const full = !x.a || x.a.length <= 10, a = x.a || x.due, pre = { title: x.title, loc: x.place || "", desc: x.why || "", saved: async () => { await rpc("hint_do", { what: "event", id: x.id }); then && then(); } };
+    const full = !x.a || x.a.length <= 10, a = x.a || x.due, pre = { title: x.title, loc: x.place || "", desc: x.why || "", from: x.msg_id, saved: async () => { await rpc("hint_do", { what: "event", id: x.id }); then && then(); } };
     if (a) { pre.allday = full; pre.a = full ? a + "T00:00" : a; pre.b = full ? (x.b || iso(plus(D(a + "T00:00"), 1))) + "T00:00" : x.b; } return Cal.edit(null, pre);
   },
   scan: () => menu([[3, "3 Tage"], [7, "7 Tage"], [30, "30 Tage"]].map(([n, t]) => ["Mails der letzten " + t, "bolt", safe(async () => {

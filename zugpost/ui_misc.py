@@ -4,7 +4,7 @@ from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit,
                                QSplitter, QTableWidget, QTableWidgetItem, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import extras, ical, mailutil as mu
+from . import bezug, extras, ical, mailutil as mu, ui_extra as X
 from .ui_common import *
 
 
@@ -183,7 +183,7 @@ class TasksPage(QWidget):
         for i, r in enumerate(self.rows):
             c = QTableWidgetItem(); c.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable); c.setCheckState(Qt.Checked if r["done"] else Qt.Unchecked); self.t.setItem(i, 0, c)
             for k, t in ((1, r["title"]), (2, date.fromisoformat(r["due"]).strftime("%d.%m.%Y") if r["due"] else ""), (3, dict(self.PR)[r["priority"]] if r["priority"] else "")):
-                x = QTableWidgetItem(t); f = x.font(); f.setStrikeOut(bool(r["done"])); x.setFont(f); x.setToolTip(plain_tip(r["notes"])) if k == 1 else None
+                x = QTableWidgetItem(t); f = x.font(); f.setStrikeOut(bool(r["done"])); x.setFont(f); (x.setToolTip(plain_tip(r["notes"] + ("\n\n" if r["notes"] and r["mail"] else "") + ("Mail: " + r["mail"] if r["mail"] else ""))), r["mail"] and x.setIcon(icon("mail"))) if k == 1 else None
                 if r["done"] and self.s.get("color_done"):
                     x.setForeground(QColor(self.s.get("color_done")))
                 if k == 2 and r["due"] and r["due"] < td and not r["done"]:
@@ -201,9 +201,9 @@ class TasksPage(QWidget):
             self.s.insert("tasks", title=t); self.quick.clear(); self.refresh()
 
     def edit(self, r=None, title="", notes="", msg=None, due="", prio=0):
-        d = QDialog(self); d.setWindowTitle("Aufgabe"); d.resize(440, 360); v = QVBoxLayout(d); f = QFormLayout(); v.addLayout(f); t = QLineEdit(r["title"] if r else title); f.addRow("Aufgabe", t); h = QHBoxLayout(); has = QCheckBox("Fällig am"); due = r["due"] if r else due; has.setChecked(bool(due)); du = QDateEdit(QDate.fromString(due, "yyyy-MM-dd") if due else QDate.currentDate()); du.setCalendarPopup(True); du.setDisplayFormat("dd.MM.yyyy"); du.dateChanged.connect(lambda: has.setChecked(True)); h.addWidget(has); h.addWidget(du); h.addStretch(); f.addRow("", h); p = combo(self.PR, r["priority"] if r else prio); f.addRow("Priorität", p); n = QPlainTextEdit(r["notes"] if r else notes); n.setPlaceholderText("Notizen"); v.addWidget(n); v.addWidget(boxes(d))
+        d = QDialog(self); d.setWindowTitle("Aufgabe"); d.resize(440, 360); v = QVBoxLayout(d); f = QFormLayout(); v.addLayout(f); t = QLineEdit(r["title"] if r else title); f.addRow("Aufgabe", t); h = QHBoxLayout(); has = QCheckBox("Fällig am"); due = r["due"] if r else due; has.setChecked(bool(due)); du = QDateEdit(QDate.fromString(due, "yyyy-MM-dd") if due else QDate.currentDate()); du.setCalendarPopup(True); du.setDisplayFormat("dd.MM.yyyy"); du.dateChanged.connect(lambda: has.setChecked(True)); h.addWidget(has); h.addWidget(du); h.addStretch(); f.addRow("", h); p = combo(self.PR, r["priority"] if r else prio); f.addRow("Priorität", p); ml = X.mail_line(d, self.main, r or bezug.link(self.s, msg)); ml and f.addRow("Mail", ml); n = QPlainTextEdit(r["notes"] if r else notes); n.setPlaceholderText("Notizen"); v.addWidget(n); v.addWidget(boxes(d))
         if d.exec() and t.text().strip():
-            kw = dict(title=t.text().strip(), due=du.date().toString("yyyy-MM-dd") if has.isChecked() else "", priority=p.currentData(), notes=n.toPlainText()); r and r["due"] != kw["due"] and kw.update(reminded=0); i = (self.s.update("tasks", r["id"], **kw) or r["id"]) if r else self.s.insert("tasks", msg_id=msg, **kw); self.refresh(); return i
+            kw = dict(title=t.text().strip(), due=du.date().toString("yyyy-MM-dd") if has.isChecked() else "", priority=p.currentData(), notes=n.toPlainText()); r and r["due"] != kw["due"] and kw.update(reminded=0); i = (self.s.update("tasks", r["id"], **kw) or r["id"]) if r else self.s.insert("tasks", **bezug.link(self.s, msg), **kw); self.refresh(); return i
 
     def row(self):
         i = sorted({x.row() for x in self.t.selectedIndexes()}); return self.rows[i[0]] if i and i[0] < len(self.rows) else None
@@ -222,8 +222,8 @@ class TasksPage(QWidget):
         i = self.t.itemAt(p)
         if i:
             r = self.rows[i.row()]; m = QMenu(self); m.addAction("Bearbeiten", lambda: self.edit(r)); m.addAction("Per E-Mail senden", lambda: self.mail(r))
-            if r["msg_id"] and self.s.one("SELECT 1 FROM messages WHERE id=?", r["msg_id"]):
-                m.addAction("Zugehörige Nachricht öffnen", lambda: self.main.show_message(r["msg_id"]))
+            if n := bezug.find(self.s, r):
+                m.addAction(icon("mail"), "Mail dazu öffnen", lambda: self.main.show_message(n["id"]))
             m.addAction("Löschen", lambda: self.remove(r)); m.exec(self.t.viewport().mapToGlobal(p))
 
 

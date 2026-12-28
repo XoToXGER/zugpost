@@ -1,7 +1,7 @@
 """Alles, was die Oberfläche aufrufen kann. Jede Funktion bekommt ein dict und liefert JSON-taugliche Daten."""
 import base64, html as H, json, os, re, shutil, tempfile, threading, time, uuid
-from datetime import date, datetime, timedelta
-from zugpost import VERSION, crypt, extras, gcal, ical, mailutil as mu, net, rules, sigcore as G, smime, sorter
+from datetime import date, datetime, timedelta, timezone
+from zugpost import VERSION, bezug, crypt, extras, gcal, ical, mailutil as mu, net, rules, sigcore as G, smime, sorter
 from zugpost.store import Store, check_backup, restore_backup
 from .events import Ask, Cal
 from .motor import Motor
@@ -233,7 +233,7 @@ def message(id, images=False, read=True):
         bar(f"Diese Nachricht ist mit {'S/MIME' if sm else 'PGP'} verschlüsselt. Öffnen kannst du sie nur mit Zugpost am PC.")
     elif c.signed or sm:
         bar(f"Diese Nachricht ist mit {'S/MIME' if sm else 'PGP'} signiert. Prüfen kannst du das nur mit Zugpost am PC.")
-    bars += assist.bars(id)
+    bars += assist.bars(id); bars += made_bars(id)
     allow = images or r["sender"] in s.get("image_senders", []) or get("remote_images"); h, ext = mu.render_html(c, allow)
     if ext and not allow:
         bar("Externe Bilder sind blockiert, damit Absender nicht sehen, ob du gelesen hast.", "", [["Bilder laden", "images"], ["Immer für diesen Absender", "images_always"]])
@@ -258,6 +258,17 @@ def message(id, images=False, read=True):
     p = lambda k: [dict(name=n, mail=a) for n, a in mu.split_addresses(mu.hdr(m, k))]; own = s.one("SELECT 1 FROM accounts WHERE kind='imap' AND email=? COLLATE NOCASE", r["sender"])
     return dict(id=id, subject=r["subject"] or "(kein Betreff)", name=r["sender_name"], sender=r["sender"], to=p("To"), cc=p("Cc"), bcc=p("Bcc"), date=r["date"], seen=1 if read else r["seen"], flagged=r["flagged"], pinned=r["pinned"], due=r["due"], muted=r["muted"], cats=[x for x in r["categories"].split(",") if x], html=h, rich=bool(c.html), bars=bars, role=r["role"], account=r["account_id"], own=bool(own), blocked=r["sender"] in s.get("blocked", []), snooze=r["snooze_until"], unsub=unsub(m), folder=r["folder_id"],
                 atts=[dict(i=i, name=a["name"], type=a["type"], size=len(a["data"])) for i, a in enumerate(c.visible_attachments())])
+
+
+def made_bars(mid):
+    """Was aus einer Mail entstanden ist: Aufgaben, eigene Termine und solche im Kalender des Geräts"""
+    s = A.s; m = s.one("SELECT msgid FROM messages WHERE id=?", mid); h = s.one("SELECT task_id FROM hints WHERE msg_id=? AND status='done'", mid); xs = [x for x in bezug.made(s, mid) if not (h and x["kind"] == "task" and x["id"] == h["task_id"] and not x["done"])]
+    for d in s.all("SELECT * FROM dlinks WHERE msgid=? AND (msgid!='' OR msg_id=?)", m["msgid"] or "", mid):
+        try:
+            r = json.loads(A.b.cal_event(d["event"])); a = datetime.fromtimestamp(r["start"] / 1000, timezone.utc if r["allday"] else ical.zone("")); xs.append(dict(kind="event", dev=str(r["start"]), id=d["event"], title=r["title"], when=a.replace(tzinfo=None).isoformat(), done=False))
+        except Exception:  # am Handy gelöscht oder Kalender nicht mehr freigegeben
+            pass
+    return [dict(text=bezug.text(x), kind="", buttons=[["Öffnen", f"m:{x['kind']}:" + (f"d{x['id']}:{x['dev']}" if x.get("dev") else f"l{x['id']}:" if x["kind"] == "event" else str(x["id"]))]]) for x in xs[:4]]
 
 
 def unsub(m):
@@ -362,7 +373,7 @@ def act(what, ids, arg=None):
             n += shift(x, f)
         r = dict(undo=n, n=len(ids))
     elif what == "trash":
-        final, n = [], 0
+        final, n, hint = [], 0, bezug.warn(s, ids)
         for f, x in by_account(ids, "trash").items():
             for i in x:
                 if f is None or s.one("SELECT folder_id FROM messages WHERE id=?", i)[0] == f:
@@ -372,8 +383,8 @@ def act(what, ids, arg=None):
         if n > 1:  # als einen Schritt merken
             A.undo[-n:] = [[y for z in A.undo[-n:] for y in z]]
         if final and arg != "final":
-            return dict(confirm=len(final), undo=n)
-        [s.expunge(i) for i in final]; r = dict(undo=n, n=len(ids))
+            return dict(confirm=len(final), undo=n, **({"hint": h} if (h := bezug.warn(s, final)) else {}))
+        [s.expunge(i) for i in final]; r = dict(undo=n, n=len(ids), hint=hint)
     elif what == "final":
         [s.expunge(i) for i in ids]
     what in ("read", "archive", "trash", "final", "junk", "move", "snooze") and ids and A.b.cancel(json.dumps(ids)); A.m.push_soon(); A.m.kick.set(); A.b.rearm(); A.m.emit("changed"); return r
@@ -701,7 +712,7 @@ def event_cancel(data):
 
 @api
 def event_from_mail(id):
-    r = A.s.one("SELECT * FROM messages WHERE id=?", id); c = content(id)[2]; return dict(title=re.sub(r"(?i)^((re|aw|wg|fwd?):\s*)+", "", r["subject"] or ""), desc=c.body_text()[:4000].strip(), attendees=[dict(email=r["sender"], name=r["sender_name"], partstat="NEEDS-ACTION")])
+    r = A.s.one("SELECT * FROM messages WHERE id=?", id); c = content(id)[2]; return dict({"from": id}, title=re.sub(r"(?i)^((re|aw|wg|fwd?):\s*)+", "", r["subject"] or ""), mail=bezug.show(A.s, bezug.link(A.s, id)), desc=c.body_text()[:4000].strip(), attendees=[dict(email=r["sender"], name=r["sender_name"], partstat="NEEDS-ACTION")])
 
 
 @api
@@ -819,12 +830,14 @@ def list_delete(id):
 
 @api
 def tasks():
-    return J(A.s.all("SELECT t.*,m.subject msubject FROM tasks t LEFT JOIN messages m ON m.id=t.msg_id ORDER BY t.done,t.due='',t.due,t.priority DESC,t.id"))
+    return [dict(t, link=bezug.show(A.s, t)) for t in A.s.all("SELECT * FROM tasks ORDER BY done,due='',due,priority DESC,id")]
 
 
 @api
 def task_save(t):
-    i = t.get("id"); d = {k: t[k] for k in ("title", "notes", "due", "priority", "done", "msg_id", "category") if k in t}
+    i = t.get("id"); d = {k: t[k] for k in ("title", "notes", "due", "priority", "done", "category") if k in t}
+    if not i and t.get("msg_id"):
+        d.update(bezug.link(A.s, t["msg_id"]))
     if not i and not d.get("title", "").strip():
         raise Ask("Bitte einen Titel eingeben.")
     if "due" in d:

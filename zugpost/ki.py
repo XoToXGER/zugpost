@@ -4,7 +4,7 @@ Ablauf: Vorfilter ohne KI -> Bist du gemeint? -> KI bewertet -> Vorschlag oder A
 Die KI bekommt nur Text und liefert nur Felder zurück. Senden, löschen oder verschieben kann sie nichts, auch wenn eine Mail das verlangt."""
 import ipaddress, json, re, time, urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta
-from . import extras, mailutil as mu, net, plat
+from . import bezug, extras, mailutil as mu, net, plat
 
 API = "https://api.anthropic.com/v1/messages"
 MODELS = [("claude-haiku-5-5", "Haiku 5.5 (schnell und günstig)"), ("claude-sonnet-5-6", "Sonnet 5.6 (gründlicher, etwa 20-mal teurer)")]
@@ -473,7 +473,7 @@ def accept(store, hid, **kw):
     h = store.one("SELECT * FROM hints WHERE id=?", hid)
     if not h or h["status"] == "done":
         return h and h["task_id"]
-    m = store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = store.insert("tasks", **{**dict(title=h["title"], notes=note(m, h["why"]) if m else h["why"], due=h["due"] or h["a"][:10], priority=h["prio"], msg_id=h["msg_id"]), **kw}); store.update("hints", hid, status="done", task_id=t); return t
+    m = store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = store.insert("tasks", **{**dict(title=h["title"], notes=note(m, h["why"]) if m else h["why"], due=h["due"] or h["a"][:10], priority=h["prio"], **bezug.link(store, h["msg_id"])), **kw}); store.update("hints", hid, status="done", task_id=t); return t
 
 
 def undo(store, hid):

@@ -7,7 +7,8 @@ from . import mailutil as mu, plat
 COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT DEFAULT 0"), ("outbox", "dsn", "INT DEFAULT 0"), ("tasks", "reminded", "INT DEFAULT 0"),
            ("accounts", "owner", "INT DEFAULT 0"), ("accounts", "root", "TEXT DEFAULT ''"), ("accounts", "smtp_user", "TEXT DEFAULT ''"), ("accounts", "behalf", "INT DEFAULT 0"),
            ("accounts", "proto", "TEXT DEFAULT 'imap'"), ("accounts", "pop_keep", "INT DEFAULT -1"),
-           ("hints", "kind", "TEXT DEFAULT 'task'"), ("hints", "a", "TEXT DEFAULT ''"), ("hints", "b", "TEXT DEFAULT ''"), ("hints", "place", "TEXT DEFAULT ''"), ("hints", "event_id", "INT"), ("hints", "ver", "INT DEFAULT 1"))  # freigegebene Postfächer: Zugang über das Konto „owner“
+           ("hints", "kind", "TEXT DEFAULT 'task'"), ("hints", "a", "TEXT DEFAULT ''"), ("hints", "b", "TEXT DEFAULT ''"), ("hints", "place", "TEXT DEFAULT ''"), ("hints", "event_id", "INT"), ("hints", "ver", "INT DEFAULT 1"),
+           ("events", "msg_id", "INT"), ("events", "msgid", "TEXT DEFAULT ''"), ("events", "mail", "TEXT DEFAULT ''"), ("tasks", "msgid", "TEXT DEFAULT ''"), ("tasks", "mail", "TEXT DEFAULT ''"))  # freigegebene Postfächer: Zugang über das Konto „owner“
 
 
 def migrate(store):
@@ -20,6 +21,7 @@ def migrate(store):
     for t, c, d in COLUMNS:
         if c not in [r[1] for r in store.all(f"PRAGMA table_info({t})")]:
             store.run(f"ALTER TABLE {t} ADD COLUMN {c} {d}")
+    from . import bezug; bezug.migrate(store)
 
 
 def local_folder(store, name, role=""):

@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from PySide6.QtCore import QDate, QDateTime, QMarginsF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
-from . import extras, mailutil as mu, net
+from . import bezug, extras, mailutil as mu, net
 from .ui_common import *
 
 ROLE = {"inbox": "Posteingang", "sent": "Gesendet", "drafts": "Entwürfe", "trash": "Papierkorb", "junk": "Junk", "archive": "Archiv"}
@@ -164,7 +164,7 @@ class SizeDialog(QDialog):
 
 def empty_trash(main, quiet=False):
     s = main.store; ids = [r[0] for r in s.all("SELECT m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='trash' AND m.deleted=0")]
-    if ids and (quiet or ask(main, "Papierkörbe leeren", f"{len(ids)} Nachricht(en) in allen Papierkörben endgültig löschen? Das lässt sich nicht rückgängig machen.", "Endgültig löschen", danger=True)):
+    if ids and (quiet or ask(main, "Papierkörbe leeren", f"{len(ids)} Nachricht(en) in allen Papierkörben endgültig löschen? Das lässt sich nicht rückgängig machen." + main.mail.linked(ids), "Endgültig löschen", danger=True)):
         [s.expunge(i) for i in ids]; quiet or main.mail.changed()
 
 
@@ -557,3 +557,12 @@ class ProposeDialog(QDialog):
 
 
 SHORTCUTS = [("Strg+N", "Neu, je nach Bereich"), ("Strg+1 … 5", "E-Mail, Kalender, Kontakte, Aufgaben, Notizen"), ("F9", "Senden und empfangen"), ("Strg+R / Strg+Umschalt+R", "Antworten / allen antworten"), ("Strg+Umschalt+F", "Weiterleiten"), ("Strg+Alt+F", "Als Anlage weiterleiten"), ("Strg+Alt+R", "Mit Besprechung antworten"), ("Rücktaste / Entf", "Archivieren / löschen"), ("Strg+Q", "Gelesen oder ungelesen"), ("Strg+G", "Kennzeichnen"), ("Strg+Umschalt+1 … 9", "QuickSteps"), ("Strg+E", "Suchen"), ("Strg+Z", "Rückgängig"), ("F7", "Rechtschreibung prüfen (Schreibfenster)"), ("Strg+Eingabe", "Senden"), ("Strg+Umschalt+V", "Nur Text einfügen"), ("Strg++ / Strg+- / Strg+0", "Nachricht vergrößern, verkleinern, zurücksetzen"), ("Strg+,", "Einstellungen"), ("Strg+Umschalt+Q", "Beenden")]
+
+
+def mail_line(parent, main, r):
+    """Zeile „Absender · Betreff“ in Termin und Aufgabe; ein Klick zeigt die Mail in einem eigenen Fenster daneben"""
+    x = bezug.show(main.store, r)
+    if not x:
+        return None
+    b = QToolButton(parent); b.setIcon(icon("mail")); b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); b.setCursor(Qt.PointingHandCursor); b.setObjectName("maillink"); b.setText(b.fontMetrics().elidedText(x["text"], Qt.ElideRight, 380).replace("&", "&&"))
+    b.setToolTip(plain_tip(x["text"] + ("\nDiese Mail gibt es nicht mehr." if x["gone"] else "\nLiegt im Papierkorb. Klicken zum Öffnen." if x["trash"] else "\nKlicken zum Öffnen"))); b.setEnabled(not x["gone"]); b.clicked.connect(lambda: main.mail.window(x["id"], parent)); return b

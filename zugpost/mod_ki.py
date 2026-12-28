@@ -1,7 +1,7 @@
 """Modul „KI und Sortieren“: verbindet KI-Assistent, Sortier-Assistent und lokale KI mit dem Programm."""
 import time
 from datetime import date, datetime
-from . import ki, ollama, sorter, ui_ki, ui_sort
+from . import bezug, ki, ollama, sorter, ui_ki, ui_sort
 from .ui_common import *
 
 
@@ -52,6 +52,10 @@ class KI:
         if h and (h["status"] == "open" or h["status"] == "done" and (self.s.one("SELECT 1 FROM events WHERE id=? AND end>?", h["event_id"], date.today().isoformat()) if h["kind"] == "event" else self.s.one("SELECT 1 FROM tasks WHERE id=? AND done=0", h["task_id"]))):
             out.append(("aiw", ui_ki.reader_bar(main, h)))
         return out
+
+    def covers(self, mid):
+        """Steht schon in der eigenen Leiste über der Mail"""
+        h = self.s.one("SELECT * FROM hints WHERE msg_id=? AND status='done'", mid); return [("event", h["event_id"]), ("task", h["task_id"])] if h else []
 
     def favorites(self):
         n = len(ki.pending(self.s)); return [("KI-Vorschläge", ["hints"], "ai", n)] if n or self.s.get("ai_on", False) else []
@@ -125,7 +129,7 @@ class KI:
             a, b, full = datetime.fromisoformat(h["a"]), datetime.fromisoformat(h["b"]), len(h["a"]) <= 10
         elif h["due"]:
             a = datetime.fromisoformat(h["due"]); full = True
-        e = self.main.cal.new_event(a, b, full, summary=h["title"], location=h["place"], description=ki.note(m, h["why"]) if m else h["why"])
+        e = self.main.cal.new_event(a, b, full, summary=h["title"], location=h["place"], description=ki.note(m, h["why"]) if m else h["why"], **bezug.link(self.main.store, h["msg_id"]))
         if e:
             t = self.main.store.one("SELECT start,end FROM events WHERE id=?", e); self.main.store.update("hints", i, kind="event", a=h["a"] or t["start"][:16], b=h["b"] or t["end"][:16]); ki.booked(self.main.store, i, e); self.main.say("Termin eingetragen"); self.main.hints_changed()
 
