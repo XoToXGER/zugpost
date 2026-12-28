@@ -103,7 +103,7 @@ class PeoplePage(QWidget):
             self.done()
 
     def done(self):
-        self.refresh(); self.main.cal.refresh()
+        self.refresh(); self.main.cal.refresh(); self.main.engine.mods.each("people_changed")
 
     def edit(self):
         k, r = self.cur()

@@ -87,7 +87,11 @@ class Outlook(G.T):
             for _ in range(300):
                 QTest.qWait(50)
                 if d.msg.text().startswith("Verbunden"): break
-        self.assertEqual(start, [("cid", "bo@outlook.example", M.SCOPE)]); self.assertEqual(d.msg.text(), "Verbunden mit bo@outlook.example (Outlook). Die Termine werden geladen."); self.assertEqual(len(M.accounts(self.s)), 2); d.reject(); self.add("Weg", D(2, 2)); M.disconnect(self.s, ACC); self.assertEqual(M.accounts(self.s), ["bo@outlook.example (Outlook)"]); self.assertIsNone(self.s.one("SELECT 1 FROM calendars WHERE gacc=?", ACC))
+        self.assertEqual(start, [("cid", "bo@outlook.example", M.scope(True))]); self.assertTrue(M.mspeople.options(self.s, "bo@outlook.example" + M.MARK)["on"]); self.assertEqual(d.msg.text(), "Verbunden mit bo@outlook.example (Outlook). Termine und Kontakte werden geladen."); self.assertEqual(len(M.accounts(self.s)), 2); d.reject(); self.add("Weg", D(2, 2)); M.disconnect(self.s, ACC); self.assertEqual(M.accounts(self.s), ["bo@outlook.example (Outlook)"]); self.assertIsNone(self.s.one("SELECT 1 FROM calendars WHERE gacc=?", ACC))
+
+    def test_people_page(self):
+        """Der Abgleich holt Kontakte mit und die Kontaktseite zeigt sie"""
+        M.mspeople.configure(self.s, ACC, on=True); self.g.person(displayName="Bo Berg"); y = self.sync(); self.w.engine.calendars.emit(y.changed); self.assertIn("Bo Berg", [self.w.people.l.item(i).text() for i in range(self.w.people.l.count())]); self.assertFalse(M.Sync.people_changed)
 
     def test_uid(self):
         x = "040000008200E00074C5B7101A82E00800000000000000000000000000000000000000002A0000007643616C2D55696401000000" + "abc-1@x.de".encode().hex() + "00"; self.assertEqual(M.uid_of(x), "abc-1@x.de"); self.assertEqual(M.uid_of("040000008200E0"), "040000008200E0")

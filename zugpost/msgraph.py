@@ -8,7 +8,7 @@ Graph-Termine werden als Google-Termine gelesen und umgekehrt geschrieben. Unter
 """
 import json, re, time, urllib.parse
 from datetime import date, datetime, timedelta, timezone
-from . import gcal, ical, net
+from . import gcal, ical, mspeople, net
 from .gcal import GAuthError, GError
 
 BASE = "https://graph.microsoft.com/v1.0"
@@ -38,7 +38,7 @@ def access(acc, fresh=False):
             c = json.loads(net.secret_get(f"graph-{acc}") or "")
         except ValueError:
             raise GAuthError("Bitte für den Outlook-Kalender neu anmelden (Kalender > … > Outlook-Kalender).") from None
-        r = net.ms_call("token", c["user"], {"client_id": c["client"], "grant_type": "refresh_token", "refresh_token": c["refresh"], "scope": SCOPE})
+        r = net.ms_call("token", c["user"], {"client_id": c["client"], "grant_type": "refresh_token", "refresh_token": c["refresh"], "scope": c.get("scope", SCOPE)})
         if "access_token" not in r:
             raise GAuthError(net.ms_text(r, "Die Anmeldung für den Outlook-Kalender ist abgelaufen. Bitte neu verbinden; deine Änderungen bleiben gespeichert."))
         if r.get("refresh_token") and r["refresh_token"] != c["refresh"]:
@@ -46,14 +46,26 @@ def access(acc, fresh=False):
         gcal._tok[acc] = (r["access_token"], time.time() + int(r.get("expires_in", 3600))); return r["access_token"]
 
 
-def connect(s, client, user, refresh):
+def scope(people):
+    return SCOPE + (" " + mspeople.SCOPE if people else "")
+
+
+def may_people(acc):
+    """Hat die letzte Anmeldung auch die Kontakte umfasst?"""
+    try:
+        return mspeople.SCOPE in json.loads(net.secret_get(f"graph-{acc}") or "{}").get("scope", "")
+    except ValueError:
+        return False
+
+
+def connect(s, client, user, refresh, people=False, up=False):
     """Nach der Anmeldung: prüfen und merken. Liefert (Konto, dauerhaft gespeichert)."""
-    acc = user.strip().lower() + MARK; ok = net.secret_set(f"graph-{acc}", json.dumps(dict(client=client, user=user.strip(), refresh=refresh))); gcal._tok.pop(acc, None)
-    Sync(s, acc).http("GET", "/me/calendars?$top=1&$select=id"); s.set("ms_accounts", sorted(set(accounts(s)) | {acc})); return acc, ok
+    acc = user.strip().lower() + MARK; ok = net.secret_set(f"graph-{acc}", json.dumps(dict(client=client, user=user.strip(), refresh=refresh, scope=scope(people)))); gcal._tok.pop(acc, None)
+    Sync(s, acc).http("GET", "/me/calendars?$top=1&$select=id"); s.set("ms_accounts", sorted(set(accounts(s)) | {acc})); mspeople.configure(s, acc, on=people, up=people and up); return acc, ok
 
 
 def disconnect(s, acc):
-    gcal.forget(s, acc); net.secret_del(f"graph-{acc}"); s.set("ms_accounts", [a for a in accounts(s) if a != acc])
+    gcal.forget(s, acc); mspeople.forget(s, acc); net.secret_del(f"graph-{acc}"); s.set("ms_accounts", [a for a in accounts(s) if a != acc])
 
 
 # --- Umwandlung --------------------------------------------------------------
@@ -226,10 +238,21 @@ def to_graph(b, cur=None):
 
 # --- Abgleich ----------------------------------------------------------------
 class Sync(gcal.Sync):
-    NAME = "Outlook"
+    NAME = "Outlook"; people_changed = False  # für die Kontaktseite
 
     def __init__(self, store, acc, stop=None, sleep=time.sleep):
         super().__init__(store, acc, stop, sleep); self.me = acc.removesuffix(MARK).lower()
+
+    def run(self):
+        super().run()
+        if mspeople.options(self.s, self.acc)["on"] and not self.stop.is_set():
+            try:
+                p = mspeople.People(self); p.run(); self.errors += p.errors
+            except GError as e:
+                self.errors.append(f"Outlook-Kontakte: {e.message or e}")
+            finally:
+                Sync.people_changed |= p.changed
+        return self
 
     def token(self, fresh):
         return access(self.acc, fresh)

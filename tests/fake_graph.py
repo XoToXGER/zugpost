@@ -9,6 +9,9 @@ READONLY = {"id", "changeKey", "iCalUId", "type", "organizer", "isOrganizer", "r
 
 
 class Graph(Google):
+    def __init__(self):
+        self.P = {}; super().__init__()
+
     quiet = False  # beim Wiederholen: False = 409, True = den vorhandenen Termin liefern
 
     def key(self, c, e):
@@ -78,7 +81,32 @@ class Graph(Google):
             except Err: pass
         raise Err(404, "ErrorItemNotFound")
 
+    def person(self, folder="", **kw):
+        self.seq += 1; i = f"p{self.seq}/+="; e = dict(displayName="", givenName="", surname="", emailAddresses=[], mobilePhone=None, homePhones=[], businessPhones=[], companyName=None, jobTitle=None, homeAddress={}, businessAddress={}, otherAddress={}, birthday=None, personalNotes="", middleName="Q", assistantName="bleibt"); e.update(kw, id=i, changeKey=f"C{self.seq}", _f=folder); self.P[i] = e; return i
+
+    def people(self, meth, p, q, b):
+        sel = set((q.get("$select") or "id").split(",")); out = lambda e: {k: v for k, v in e.items() if k in sel}
+        if p[1] == "contactFolders" and len(p) == 2: return {"value": [{"id": "F/1"}]}
+        if len(p) == 4 or len(p) == 2 and meth == "GET":
+            L = [e for e in self.P.values() if e["_f"] == (p[2] if len(p) == 4 else "")]; o = int(q.get("$skip", 0)); r = {"value": [out(e) for e in L[o:o + self.page]]}
+            if o + self.page < len(L): r["@odata.nextLink"] = f"{self.url}/" + "/".join(x.replace("/", "%2F") for x in p) + f"?$select={q['$select']}&$skip={o + self.page}"
+            return r
+        ok = {"displayName", "givenName", "surname", "emailAddresses", "mobilePhone", "homePhones", "businessPhones", "companyName", "jobTitle", "homeAddress", "businessAddress", "otherAddress", "birthday", "personalNotes"}
+        if meth in ("POST", "PATCH"):
+            assert not set(b) - ok, b; assert len(b.get("emailAddresses", [])) <= 3 and len(b.get("homePhones", [])) <= 2 and len(b.get("businessPhones", [])) <= 2
+            assert meth == "POST" or "displayName" in b
+        if meth == "POST": return {"id": self.person(**b)}
+        e = self.P.get(p[2])
+        if not e: raise Err(404, "ErrorItemNotFound")
+        if meth == "GET": return out(e)
+        if meth == "DELETE": del self.P[p[2]]; return {}
+        self.edit(p[2], **b); return {}
+
+    def edit(self, i, **kw):
+        self.seq += 1; self.P[i].update(kw, changeKey=f"C{self.seq}")
+
     def route(self, meth, p, q, b, etag):
+        if p[1] in ("contacts", "contactFolders"): return self.people(meth, p, q, b)
         sel = set((q.get("$select") or "id").split(",")); top = min(int(q.get("$top", 10)), self.page)
         if p == ["me", "calendars"]:
             return {"value": [dict(id=i, name=c["summary"], canEdit=c["accessRole"] == "owner", isDefaultCalendar=bool(c.get("primary")), hexColor="") for i, c in self.cals.items()]}

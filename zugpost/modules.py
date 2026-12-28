@@ -10,6 +10,7 @@ Ein Modul ist eine Klasse in einer eigenen Datei und bekommt diesen Verteiler. E
   moved(mail, von, nach)   Nachricht wurde verschoben              notice(konto, text)      Signatur, ergänzt
   tasks_head(main)         Leiste über den Aufgaben                tasks_shown()            Aufgaben neu gezeichnet
   commands(ort, main, sel) Befehle fürs Menüband                   mail_menu(main)          [(Symbol, Text, Funktion)] im Kontextmenü
+  people_changed()         Kontakt hier geändert                  close() löst auch, was window() verbunden hat
   calendars()              [(Konto, Klasse)] zum Abgleichen       cal_sources(main)        [(Text, Funktion)] unter „Kalender hinzufügen“
   cal_manage(main, konto)  [Funktion] zum Verwalten des Kontos    covers(mail)             [(Art, Nummer)] schon über der Nachricht gezeigt
 Ausgeschaltete Module werden nicht geladen; ihre Daten bleiben erhalten."""
@@ -18,7 +19,7 @@ from collections import namedtuple
 
 Info = namedtuple("Info", "key name text file cls")
 ALL = (Info("ki", "KI und Sortieren", "Schlägt Aufgaben und Termine aus Mails vor und hilft beim Einsortieren in Ordner. Auch eingeschaltet arbeitet die KI erst, wenn du sie unter „KI-Assistent“ einrichtest.", "mod_ki", "KI"),
-       Info("ms", "Microsoft", "Gleicht deine Outlook-Kalender in beide Richtungen ab. Eingerichtet wird das im Kalender über „Outlook-Kalender verbinden“. Für E-Mail von Microsoft-Konten brauchst du dieses Modul nicht.", "mod_ms", "MS"))
+       Info("ms", "Microsoft", "Gleicht deine Outlook-Kalender und -Kontakte in beide Richtungen ab. Eingerichtet wird das im Kalender über „Outlook verbinden“. Für E-Mail von Microsoft-Konten brauchst du dieses Modul nicht.", "mod_ms", "MS"))
 
 
 class Host:
