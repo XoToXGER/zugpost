@@ -6,5 +6,5 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.jpg"))):
 for f in glob.glob(os.path.join(sys.argv[1], "*.json")):  # Der eingebaute Browser muss HTML-Mails zeigen können
     if json.load(open(f, encoding="utf-8")).get("html") != "Grüße aus HTML":
         sys.exit("HTML-Mails werden im gebauten Programm nicht angezeigt")
-    if json.load(open(f, encoding="utf-8")).get("modules") != ["ki"]:
+    if json.load(open(f, encoding="utf-8")).get("modules") != ["ki", "ms"]:
         sys.exit("Im gebauten Programm fehlen Module")
