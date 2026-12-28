@@ -1,0 +1,45 @@
+name: Herausgeben
+# Fertige Pakete aus einem Baulauf veröffentlichen oder ein fehlendes System zu einer Version nachreichen.
+on:
+  workflow_dispatch:
+    inputs:
+      lauf:
+        description: Nummer des Laufs „Bauen“
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  herausgeben:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ZIEL: XoToXGER/zugpost-updates
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: {pattern: paket-*, path: neu, merge-multiple: true, run-id: "${{ inputs.lauf }}", github-token: "${{ github.token }}"}
+      - uses: actions/checkout@v5
+        with: {ref: android-paket, path: android-paket}
+      - name: Zusammenstellen und unterschreiben
+        env: {UPDATE_SIGNKEY: "${{ secrets.UPDATE_SIGNKEY }}", GH_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
+        run: |
+          v=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('zugpost/__init__.py').read())[1])"); echo "V=$v" >> "$GITHUB_ENV"
+          mkdir pakete
+          # Was schon veröffentlicht ist, bleibt unverändert; dazu kommt nur, was noch fehlt.
+          if gh release view "v$v" -R "$ZIEL" >/dev/null 2>&1; then gh release download "v$v" -R "$ZIEL" -D pakete; rm -f pakete/*-Signatur.json; echo "DA=1" >> "$GITHUB_ENV"; fi
+          cp -n android-paket/Zugpost-"$v"-Android.apk pakete/ || true
+          for f in neu/*; do case "$f" in *"$v"*) [ -e "pakete/$(basename "$f")" ] || cp "$f" pakete/;; *) echo "Falsche Version: $f"; exit 1;; esac; done
+          [ -e "pakete/Zugpost-$v-Android.apk" ] && ls pakete/*-Windows.exe pakete/*-any.pkg.tar.zst
+          pip install --quiet --break-system-packages cryptography
+          python3 packaging/signieren.py "$v" pakete; ls -l pakete
+      - env: {GH_TOKEN: "${{ secrets.UPDATE_TOKEN }}"}
+        run: |
+          if [ "$DA" = 1 ]; then
+            gh release view "v$V" -R "$ZIEL" --json assets --jq '.assets[].name' > da.txt
+            for f in pakete/*; do case "$f" in *-Signatur.json) ;; *) grep -qxF "$(basename "$f")" da.txt || gh release upload "v$V" "$f" -R "$ZIEL";; esac; done
+            gh release upload "v$V" pakete/*-Signatur.json --clobber -R "$ZIEL"
+          else
+            gh release create "v$V" pakete/* -R "$ZIEL" --title "Zugpost $V" --notes-file NEUIGKEITEN.md
+          fi
+          gh api "repos/$ZIEL/releases/latest" --jq '.tag_name, (.assets[] | .name + " " + (.digest // "ohne Prüfsumme"))'
