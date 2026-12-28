@@ -284,7 +284,6 @@ def render_html(content, remote=False, dark=False):
 
 def header_address(x):
     """Adresse als fertige Kopfzeile (Bytes, Umlaute kodiert)"""
-    from email.utils import formataddr
     return formataddr((re.sub(r"[\r\n]+", " ", x[0] or ""), x[1])).encode("ascii", "ignore")
 
 

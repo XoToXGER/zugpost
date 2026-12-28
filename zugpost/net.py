@@ -1,7 +1,6 @@
 """IMAP-Abgleich, SMTP-Versand, Kontoerkennung und Zugangsdaten."""
 import base64, hashlib, imaplib, json, poplib, re, smtplib, socket, ssl, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta
-from email.utils import getaddresses
 from .mailutil import strip_bcc
 
 imaplib._MAXLINE = poplib._MAXLINE = 20_000_000

@@ -1,9 +1,9 @@
 """Menüband mit eigenen Symbolen: Reiter, Gruppen, große und kleine Schaltflächen."""
 import os, re
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QStackedWidget, QTabBar, QTextBrowser, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, gcal, plat, rules, ui_common as U, ui_extra as X, ui_insert as I, ui_sort as O
+from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QStackedWidget, QTabBar, QTextBrowser, QToolButton, QVBoxLayout, QWidget
+from . import APP, VERSION, rules, ui_common as U, ui_extra as X, ui_insert as I, ui_sort as O
 from .ui_common import *
 from .plat import keys
 from PySide6.QtSvg import QSvgRenderer
@@ -115,6 +115,16 @@ class Page(QWidget):
         super().resizeEvent(e); self.fit(self.width())
 
 
+def page_height():
+    """Höhe eines vollen Reiters, damit alle gleich hoch sind, ohne sie alle anzulegen"""
+    k = ("ribbon height", QApplication.font().toString(), QApplication.instance().styleSheet())
+    if k not in U._cache:
+        class Bar:
+            buttons, used, sync = [], (lambda *_: None), (lambda *_: None)
+        p = Page([Group(Bar(), "Ag", [Cmd("Ag\nAg", "r_new", big=True, go=print)] + [Cmd("Ag", "r_new", go=print) for _ in range(3)])]); p.ensurePolished(); U._cache[k] = p.sizeHint().height()
+    return U._cache[k]
+
+
 class Ribbon(QWidget):
     """tabs: [(Name, [(Gruppe, [Cmd, …]), …]), …]"""
     def __init__(self, main, module, tabs, file_menu=None, search=None):
@@ -125,14 +135,26 @@ class Ribbon(QWidget):
         if search is not None:  # Suchfeld in der Reiterzeile, gekoppelt mit dem eigentlichen Feld
             q = self.search = QLineEdit(placeholderText=search.placeholderText()); q.setClearButtonEnabled(True); q.setMinimumWidth(150); q.setMaximumWidth(330); q.setToolTip(search.toolTip()); q.setAccessibleName("Suchen"); q.textChanged.connect(lambda t: t == search.text() or search.setText(t)); search.textChanged.connect(self.mirror); self.source = search; h.addWidget(q, 2)
         self.fold = button("fold", "Menüband ein- oder ausklappen", self.toggle); h.addWidget(self.fold); self.st = QStackedWidget(); v.addWidget(self.st); hid = set(self.s.get("ribbon_hidden", [])); self.shown = []
+        self.plan = []
         for t, gs in tabs:
             ws = []
             for g, cs in gs:
                 key = f"{module}/{t}/{g}"; cs = [c for c in cs if f"{key}/{c.name}" not in hid]
-                cs and key not in hid and ws.append(Group(self, g, cs))
+                cs and key not in hid and ws.append((g, cs))
             if ws:
-                self.st.addWidget(Page(ws)); self.bar.addTab(t); self.shown.append(t)
-        self.st.setFixedHeight(max((self.st.widget(i).sizeHint().height() for i in range(self.st.count())), default=80)); self.bar.currentChanged.connect(self.picked); self.bar.tabBarClicked.connect(self.clicked); self.bar.tabBarDoubleClicked.connect(lambda _: self.toggle()); last = self.s.get("ribbon_tab", {}).get(module); last in self.shown and self.bar.setCurrentIndex(self.shown.index(last)); self.st.setCurrentIndex(self.bar.currentIndex()); self.apply(); self.retheme(); self.sync()
+                self.st.addWidget(QWidget()); self.plan.append(ws); self.bar.addTab(t); self.shown.append(t)
+        self.st.setFixedHeight(page_height() if self.plan else 80); self.bar.currentChanged.connect(self.picked); self.bar.tabBarClicked.connect(self.clicked); self.bar.tabBarDoubleClicked.connect(lambda _: self.toggle()); last = self.s.get("ribbon_tab", {}).get(module); last in self.shown and self.bar.setCurrentIndex(self.shown.index(last)); self.st.setCurrentIndex(self.bar.currentIndex()); self.apply()
+
+    def build(self, i):
+        """Schaltflächen eines Reiters erst anlegen, wenn er gezeigt wird"""
+        if 0 <= i < len(self.plan) and self.plan[i]:
+            ws, self.plan[i] = self.plan[i], None; n, old, on = len(self.buttons), self.st.widget(i), self.st.currentIndex(); self.st.insertWidget(i, Page([Group(self, g, cs) for g, cs in ws])); self.st.removeWidget(old); old.deleteLater(); self.st.setCurrentIndex(on); self.retheme(self.buttons[n:])
+
+    def build_all(self):
+        [self.build(i) for i in range(len(self.plan))]; self.sync()
+
+    def showEvent(self, e):
+        self.build(self.bar.currentIndex()); self.sync(); super().showEvent(e)
 
     def mirror(self, t):
         t == self.search.text() or self.search.setText(t)
@@ -154,7 +176,7 @@ class Ribbon(QWidget):
             self.peek = not self.peek or i != self.bar.currentIndex(); self.main.ribbon_changed()
 
     def picked(self, i):
-        self.st.setCurrentIndex(i); d = self.s.get("ribbon_tab", {}); d[self.module] = self.shown[i]; self.s.set("ribbon_tab", d); self.sync()
+        self.build(i); self.st.setCurrentIndex(i); d = self.s.get("ribbon_tab", {}); d[self.module] = self.shown[i]; self.s.set("ribbon_tab", d); self.sync()
 
     def used(self, *_):
         if self.peek:
@@ -169,8 +191,8 @@ class Ribbon(QWidget):
             if c.check:
                 b.setChecked(bool(c.check()))
 
-    def retheme(self):
-        for b in self.buttons:
+    def retheme(self, some=None):
+        for b in self.buttons if some is None else some:
             b.setIcon(ribbon_icon(b.cmd.icon, "#d1503a" if b.cmd.icon in ("r_flag", "r_high") else None))
 
 

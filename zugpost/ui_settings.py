@@ -1,7 +1,7 @@
 import json, os, re, time, webbrowser
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_smime, ui_sort
 from .ui_common import *
 from .ui_misc import boxes

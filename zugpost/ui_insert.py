@@ -1,6 +1,6 @@
 """Bilder und Tabellen im Schreibfenster, Vorschau für Anhänge."""
 import base64, os, re, uuid
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QImageReader, QPainter, QPixmap, QTextCharFormat, QTextCursor, QTextFrameFormat, QTextImageFormat, QTextLength, QTextTable, QTextTableCellFormat, QTextTableFormat
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget, QWidgetAction
 from .ui_common import *

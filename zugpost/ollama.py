@@ -1,5 +1,5 @@
 """KI auf diesem PC: Hardware ansehen, Ollama laden, bei Bedarf starten, Modell holen. Nichts davon geschieht ohne Auftrag aus den Einstellungen."""
-import atexit, ctypes, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, zlib
+import atexit, ctypes, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, tarfile, threading, time, urllib.error, urllib.request, zlib
 from pathlib import Path
 from . import ki, net, plat
 from . import ollama_files as F

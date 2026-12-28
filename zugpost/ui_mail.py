@@ -2,9 +2,9 @@ import json, os, re, time
 from datetime import date, datetime, timedelta
 from PySide6.QtCore import QAbstractTableModel, QByteArray, QItemSelectionModel, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPen, QTextDocument
-from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
+from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTextBrowser, QToolBar, QToolButton, QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from . import extras, gcal, ical, ki, mailutil as mu, pgp, plat, rules, smime, sorter, ui_extra as X, ui_insert as I, ui_ki as K, ui_sort as O
+from . import gcal, ical, ki, mailutil as mu, pgp, plat, rules, smime, sorter, ui_extra as X, ui_insert as I, ui_ki as K, ui_sort as O
 from .ui_common import *
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -66,7 +66,7 @@ class HtmlView(QStackedWidget):
     link = Signal(QUrl); hover = Signal(str)
 
     def __init__(self):
-        super().__init__(); self.zoom = 1.0; self.text = Browser(); self.text.setFrameShape(QFrame.NoFrame); self.text.setOpenLinks(False); self.text.anchorClicked.connect(self.link); self.text.highlighted.connect(lambda u: self.hover.emit(u.toString())); self.web = None
+        super().__init__(); self.zoom, self.back = 1.0, False; self.text = Browser(); self.text.setFrameShape(QFrame.NoFrame); self.text.setOpenLinks(False); self.text.anchorClicked.connect(self.link); self.text.highlighted.connect(lambda u: self.hover.emit(u.toString())); self.web = None
         self.addWidget(self.text)
 
     def make_web(self):
@@ -76,8 +76,18 @@ class HtmlView(QStackedWidget):
             st.setAttribute(getattr(QWebEngineSettings.WebAttribute, a), False)
         self.page.link.connect(self.link); self.page.linkHovered.connect(self.hover); self.web.setContextMenuPolicy(Qt.NoContextMenu); self.prof.downloadRequested.connect(lambda d: d.cancel()); self.addWidget(self.web)
 
+    def release(self):
+        """Den eingebauten Browser beenden, solange niemand hinsieht; showEvent holt die Nachricht zurück."""
+        if self.web:
+            w, g, f, self.web = self.web, self.page, self.prof, None; self.back = self.currentWidget() is w; self.setCurrentWidget(self.text); self.text.clear(); self.removeWidget(w); g.destroyed.connect(f.deleteLater); g.deleteLater(); w.deleteLater()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.back:
+            self.back = False; self.show_html(*self.last)
+
     def show_html(self, h, remote=False, rich=True):
-        self.html = h; self.marks = []
+        self.html = h; self.marks = []; self.last, self.back = (h, remote, rich), False
         if WEB and rich and len(h) < 1_300_000:
             if not self.web:
                 self.make_web()
@@ -97,7 +107,7 @@ class HtmlView(QStackedWidget):
                     pass
                 self.page.findText(w)
             self.page.loadFinished.connect(go); return
-        from PySide6.QtGui import QTextCharFormat, QTextCursor
+        from PySide6.QtGui import QTextCharFormat
         from PySide6.QtWidgets import QTextEdit
         f = QTextCharFormat(); f.setBackground(QColor("#ffe08a")); f.setForeground(QColor("#1c2225")); d = self.text.document()
         for w in words:
@@ -112,10 +122,36 @@ class HtmlView(QStackedWidget):
             self.web.setZoomFactor(self.zoom)
 
 
+# Je Sortierung die Spalten, nach denen gruppiert wird; alles andere holt eine Zeile erst, wenn sie gezeigt wird
+NEED = {0: "m.sender_name,m.sender,m.rcpt,f.role frole", 3: "m.size", 4: "m.categories", 5: "f.name fname,f.role frole", 6: "m.rcpt", 7: "m.importance", 8: "m.flagged", 9: "m.flagged,m.due", 10: "m.has_att"}
+FULL = """SELECT m.id,m.folder_id,m.thread,m.subject,m.sender_name,m.sender,m.rcpt,m.date,m.size,m.preview,m.seen,m.flagged,m.answered,m.has_att,m.importance,m.pinned,m.categories,m.snooze_until,m.due,f.name fname,f.role frole,(SELECT prio FROM hints WHERE msg_id=m.id AND status='open') ai
+    FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?"""
+EMPTY = dict(folder_id=0, subject="", sender_name="", sender="", rcpt="", size=0, preview="", flagged=0, answered=0, has_att=0, importance=0, categories="", snooze_until=0, due="", fname="", frole="", ai=None)
+
+
+class Mail:
+    """Eine Zeile der Liste: wenige Angaben sofort, der Rest bei Bedarf."""
+    __slots__ = ("row", "model")
+
+    def __init__(self, row, model):
+        self.row, self.model = row, model
+
+    def __getitem__(self, k):
+        try:
+            return self.row[k]
+        except IndexError:
+            return self.model.full(self.row)[k]
+
+    def keys(self):
+        return self.model.full(self.row).keys()
+
+
 class Model(QAbstractTableModel):
+    PLAIN, PICK = Qt.ItemIsEnabled, Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled  # fertig berechnet: Qt fragt für jede Zeile
+
     def __init__(self, page):
         super().__init__(page); self.p, self.s, self.rows, self.open, self.where, self.args = page, page.s, [], set(), "0", []
-        self.sort_col, self.desc, self.threads, self.sent = 2, True, True, False; self.folded = set()
+        self.sort_col, self.desc, self.threads, self.sent = 2, True, True, False; self.folded, self.seen = set(), {}
 
     def columnCount(self, _=QModelIndex()):
         return len(COLS)
@@ -128,9 +164,7 @@ class Model(QAbstractTableModel):
             return COLS[s]
 
     def flags(self, i):
-        if not i.isValid() or self.rows[i.row()][0] == "h":
-            return Qt.ItemIsEnabled
-        return Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled
+        return self.PLAIN if not i.isValid() or self.rows[i.row()][0] == "h" else self.PICK
 
     def mimeTypes(self):
         return [MIME]
@@ -138,23 +172,34 @@ class Model(QAbstractTableModel):
     def mimeData(self, ix):
         m = QMimeData(); m.setData(MIME, json.dumps(self.p.expand_ids({self.rows[i.row()][1]["id"] for i in ix if self.rows[i.row()][0] == "m"})).encode()); return m
 
+    def full(self, row):
+        """Alle Angaben zu einer Nachricht; behalten werden nur die zuletzt gezeigten."""
+        d = self.seen.get(row["id"])
+        if d is None:
+            if len(self.seen) > 500:
+                self.seen.clear()
+            f = self.s.one(FULL, row["id"]); d = self.seen[row["id"]] = {**(dict(f) if f else EMPTY), **dict(row)}
+        return d
+
     def load(self, where=None, args=None):
         if where is not None:
             self.where, self.args = where, args or []
         key = KEYS[self.sort_col]
-        data = self.s.all(f"""SELECT m.id,m.folder_id,m.thread,m.subject,m.sender_name,m.sender,m.rcpt,m.date,m.size,m.preview,m.seen,m.flagged,m.answered,m.has_att,m.importance,m.pinned,m.categories,m.snooze_until,m.due,f.name fname,f.role frole,(SELECT prio FROM hints WHERE msg_id=m.id AND status='open') ai
-            FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.deleted=0 AND {self.where} ORDER BY m.pinned DESC,{key} {'DESC' if self.desc else 'ASC'},m.date DESC LIMIT 20000""", *self.args)
-        rows, groups = [], {}
+        need = NEED.get(self.sort_col)
+        data = [Mail(x, self) for x in self.s.all(f"""SELECT m.id,m.thread,m.date,m.seen,m.pinned{"," + need if need else ""} FROM messages m JOIN folders f ON f.id=m.folder_id
+            WHERE m.deleted=0 AND {self.where} ORDER BY m.pinned DESC,{key} {'DESC' if self.desc else 'ASC'},m.date DESC LIMIT 20000""", *self.args)]
+        rows, count, fresh = [], {}, {}
         if self.threads:
             for d in data:
-                groups.setdefault(d["thread"], []).append(d)
+                t = d["thread"]; count[t] = count.get(t, 0) + 1
+                if not d["seen"]:
+                    fresh[t] = fresh.get(t, 0) + 1
         done, head, show = set(), None, self.s.get("groups", True)
         for d in data:
             if self.threads:
                 if d["thread"] in done:
                     continue
                 done.add(d["thread"])
-            g = groups.get(d["thread"], [d])
             if show and (self.sort_col != 1 or d["pinned"]):
                 h = "Angeheftet" if d["pinned"] else self.group(d)
                 if h != head:
@@ -162,11 +207,11 @@ class Model(QAbstractTableModel):
                 rows and head in self.folded and self.count_up(rows)
                 if h in self.folded:
                     continue
-            unread = sum(not x["seen"] for x in g)
-            rows.append(("m", d, 0, len(g), unread))
-            if len(g) > 1 and d["thread"] in self.open:
-                rows += [("m", x, 1, 1, int(not x["seen"])) for x in g if x["id"] != d["id"]]
-        self.beginResetModel(); self.rows = rows; self.total = len(data); self.endResetModel()
+            t = d["thread"]; n = count.get(t, 1)
+            rows.append(("m", d, 0, n, fresh.get(t, 0) if self.threads else int(not d["seen"])))
+            if n > 1 and t in self.open:
+                rows += [("m", x, 1, 1, int(not x["seen"])) for x in data if x["thread"] == t and x["id"] != d["id"]]
+        self.beginResetModel(); self.rows = rows; self.seen = {}; self.total = len(data); self.endResetModel()
 
     @staticmethod
     def count_up(rows):

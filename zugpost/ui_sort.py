@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QListWidget, QListWidgetItem, QMenu, QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 from . import ki, net, sorter as S
 from .ui_common import *
-from .ui_ki import guarded, hint
+from .ui_ki import hint
 
 MODES = [("ask", "Nachfragen"), ("auto", "Automatisch"), ("off", "Nichts tun")]
 mails = lambda n: f"{n} Mail" + "s" * (n != 1)

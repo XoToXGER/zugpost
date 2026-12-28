@@ -1,5 +1,5 @@
 """Oberfläche des KI-Assistenten: Leiste über der Mail, Liste der Vorschläge, Einstellungen."""
-import json, threading, time
+import threading, time
 from datetime import date
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices

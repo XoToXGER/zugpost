@@ -1,14 +1,14 @@
 """Signatur-Gestalter: Vorlagen, Logo oder Foto, Farben, Verknüpfungen, Live-Vorschau."""
-import base64, html as H, os, re
+import os, re
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPalette, QPixmap, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QTextEdit, QVBoxLayout, QWidget)
-from . import mailutil as mu, net, ui_insert as I
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QTextEdit, QVBoxLayout, QWidget)
+from . import net, ui_insert as I
 from .ui_common import *
 
 from . import sigcore
 from .sigcore import *
-from .sigcore import DEFAULT, FIELDS, FONTS, LABELS, MARK, STYLES, e
+from .sigcore import DEFAULT, FIELDS, FONTS, MARK, STYLES
 
 
 def mime():

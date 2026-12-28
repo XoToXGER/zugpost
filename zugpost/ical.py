@@ -190,7 +190,7 @@ def _f(e, key):
 
 def vtimezone(name, year):
     """Einfache VTIMEZONE mit den Umstellungen der Jahre year..year+4."""
-    z, out, t = zone(name), [f"BEGIN:VTIMEZONE", f"TZID:{name}"], datetime(year, 1, 1, tzinfo=timezone.utc)
+    z, out, t = zone(name), ["BEGIN:VTIMEZONE", f"TZID:{name}"], datetime(year, 1, 1, tzinfo=timezone.utc)
     fmt = lambda o: ("-" if o.total_seconds() < 0 else "+") + "%02d%02d" % divmod(abs(int(o.total_seconds())) // 60, 60)
     prev = t.astimezone(z)
     out += ["BEGIN:STANDARD", f"DTSTART:{year}0101T000000", f"TZOFFSETFROM:{fmt(prev.utcoffset())}", f"TZOFFSETTO:{fmt(prev.utcoffset())}", f"TZNAME:{prev.tzname()}", "END:STANDARD"]

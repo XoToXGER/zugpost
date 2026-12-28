@@ -1,10 +1,9 @@
 """Zusatzfunktionen der Oberfläche: QuickSteps, Nachverfolgung, Aufräumen, Rechtschreibung, Aufgabenleiste, Planung, Dialoge."""
-import json, os, re, time
+import json, os, re
 from datetime import date, datetime, timedelta
 from PySide6.QtCore import QDate, QDateTime, QMarginsF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
-from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 from . import extras, mailutil as mu, net
 from .ui_common import *
 

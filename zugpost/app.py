@@ -1,17 +1,17 @@
 import argparse, json, os, re, shutil, signal, sys, threading, time, traceback
 from datetime import datetime, timedelta
 from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
 from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, ollama, plat, rules, sorter, ui_extra as X, ui_ribbon as R, update
-from .store import Store, data_dir, restore_backup
+from .store import Store, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
 from .ui_compose import Compose, reply_window, split_images
 from .ui_mail import MailPage
 from .ui_misc import NotesPage, PeoplePage, TasksPage
-from .ui_settings import AccountDialog, RuleDialog, Settings
+from .ui_settings import RuleDialog, Settings
 
 
 class Engine(QObject):
@@ -767,7 +767,7 @@ class Main(QMainWindow):
 
     def closeEvent(self, e):
         if self.tray and self.store.get("tray", False) and not self.quitting:
-            self.hide(); e.ignore(); return
+            self.hide(); QTimer.singleShot(60000, lambda: self.isVisible() or self.mail.reader.view.release()); e.ignore(); return
         for w in list(self.composers):
             if not w.close():
                 self.quitting = False; e.ignore(); return
@@ -778,11 +778,11 @@ class Main(QMainWindow):
         self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
 
 
-class Events(QObject):
+class App(QApplication):
     """macOS meldet mailto-Links und das Beenden über das Menü als Ereignis."""
     window, waiting = None, ""
 
-    def eventFilter(self, o, e):
+    def event(self, e):  # nur Ereignisse des Programms selbst, nicht die aller Fenster
         if e.type() == QEvent.FileOpen:
             u = e.url().toString()
             if self.window:
@@ -792,7 +792,7 @@ class Events(QObject):
             return True
         if e.type() == QEvent.Quit and self.window:
             self.window.quitting = True
-        return False
+        return super().event(e)
 
 
 def channel(folder):
@@ -838,7 +838,7 @@ def probe_smime():
 def probe(w, path):
     """Selbsttest des gebauten Programms: Fenster zeichnen, wichtige Teile ansprechen, Ergebnis schreiben."""
     import zoneinfo
-    from .ui_mail import WEB
+    from .ui_mail import WEB, HtmlView
     out = dict(version=VERSION, system=sys.platform, web=WEB, zone=ical.local_tz_name(), berlin=str(zoneinfo.ZoneInfo("Europe/Berlin")), languages=extras.dictionaries(), voice=(plat.voice_command("de") or [""])[0], frozen=bool(getattr(sys, "frozen", False)))
     try:
         import keyring
@@ -847,6 +847,12 @@ def probe(w, path):
         out["keyring"] = repr(e)
     sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))
 
+    out["html"] = ""
+
+    def got(t):
+        out["html"] = t
+    v = HtmlView(); v.resize(300, 200); v.show(); v.show_html("<h1 style='color:#246'>Grüße aus HTML</h1>"); v.web and QTimer.singleShot(5000, lambda: v.page.toPlainText(got))
+
     def end():
         out["messages"] = w.mail.model.total; pic = lambda n: w.grab().toImage().scaledToWidth(1100, Qt.SmoothTransformation).save(f"{path}-{n}.jpg", "JPG", 72); pic("mail"); w.go(1); QApplication.processEvents(); pic("kalender"); open(path, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False, indent=1)); w.store.run("DELETE FROM outbox"); w.quit()
     QTimer.singleShot(8000, end); QApplication.instance().exec(); return 0
@@ -854,7 +860,7 @@ def probe(w, path):
 
 def main():
     p = argparse.ArgumentParser(prog="zugpost", description="E-Mail, Kalender, Kontakte, Aufgaben und Notizen"); p.add_argument("--demo", action="store_true", help="mit Beispieldaten starten, ohne eigene Daten anzufassen"); p.add_argument("--version", action="version", version=f"{APP} {VERSION}"); p.add_argument("--quit", action="store_true", help="ein laufendes Zugpost beenden und warten, bis es zu ist"); p.add_argument("--probe", metavar="DATEI", help=argparse.SUPPRESS); p.add_argument("mailto", nargs="?", help="mailto:-Adresse"); a = p.parse_args()
-    signal.signal(signal.SIGINT, signal.SIG_DFL); plat.startup(); QApplication.setDesktopFileName("zugpost"); app = QApplication(sys.argv[:1]); app.setWindowIcon(app_icon()); ev = Events(app); app.installEventFilter(ev); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
+    signal.signal(signal.SIGINT, signal.SIG_DFL); plat.startup(); QApplication.setDesktopFileName("zugpost"); app = ev = App(sys.argv[:1]); app.setWindowIcon(app_icon()); app.setApplicationName(APP); app.setQuitOnLastWindowClosed(False)
     from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
     tr = QTranslator(app); QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany)); tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)) and app.installTranslator(tr); app.setProperty("base_font", app.font())
     if a.quit:

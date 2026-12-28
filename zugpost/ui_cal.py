@@ -1,6 +1,6 @@
-import json, os, re, time, uuid
+import json, os, re, uuid
 from datetime import date, datetime, timedelta, timezone
-from PySide6.QtCore import QDate, QDateTime, QPoint, QRect, QRectF, QSize, Qt, QTime, QUrl, Signal
+from PySide6.QtCore import QDate, QPoint, QRect, QRectF, Qt, QTime, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QColorDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
