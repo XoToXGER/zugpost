@@ -136,16 +136,16 @@ def title(pages):
     ps = [[(tidy(t), float(a), float(b), float(c), float(d)) for t, a, b, c, d in p if re.search(r"\w", t or "")] for p in pages or []]
     if not ps or not ps[0]:
         return ""
-    one = sorted(ps[0], key=lambda x: x[2]); end = max(max(x[4] for x in one), 1.35 * max(x[3] for x in one)); high = lambda x: x[4] - x[2]; hello = next((x for x in one if HELLO.match(x[0])), None); head = [x for x in one if x[4] < (hello[2] if hello else .4 * end) and x[2] < .45 * end]
+    one = sorted(ps[0], key=lambda x: x[2]); end = max(max(x[4] for x in one), 1.35 * max(x[3] for x in one)); high = lambda x: x[4] - x[2]; hello = next((x for x in one if HELLO.match(x[0])), None); above = [x for x in one if x[4] < (hello[2] if hello else .4 * end)]; head = [x for x in above if x[2] < .45 * end]
     # Absender: die kleine Zeile über der Anschrift, sonst die größte Schrift im Briefkopf
-    small = [n for x in head if PLACE.search(x[0]) and words(n := sender_of(x[0])) >= 3 and not SKIP.match(n) and len(n) < .75 * len(x[0])]
+    small = [n for x in head if PLACE.search(x[0]) and words(n := sender_of(x[0])) >= 3 and n[0].isupper() and not SKIP.match(n) and not STREET.search(n) and len(n) < .75 * len(x[0])]
     big = sorted((x for x in head if words(x[0]) >= 3 and not SKIP.match(x[0]) and not PLACE.search(x[0]) and not STREET.search(x[0]) and x[2] < .25 * end), key=high, reverse=True); who = small[0] if small else sender_of(big[0][0]) if big else ""
     if who:  # derselbe Name in größerer Schrift ist zuverlässiger gelesen
         like = [(high(x), n) for p in ps for x in p if abs(len(n := sender_of(x[0])) - len(who)) <= max(2, len(who) // 5) and SequenceMatcher(None, n.lower(), who.lower()).ratio() > .8]; who = max(like)[1] if like else who
     # Betreff: was unmittelbar vor der Anrede steht
     about = ""
     if hello:
-        h = high(hello); up = [x for x in head if abs(x[1] - hello[1]) < 3 * h and 3 <= words(x[0]) and not PLACE.search(x[0]) and not SKIP.match(x[0]) and hello[2] - x[4] < 6 * h]
+        h = high(hello); up = [x for x in above if abs(x[1] - hello[1]) < 3 * h and 3 <= words(x[0]) and not PLACE.search(x[0]) and not SKIP.match(x[0]) and hello[2] - x[4] < 6 * h]
         if up:
             x = up[-1]; about = x[0]
             if len(up) > 1 and x[2] - up[-2][4] < .7 * h and len(up[-2][0] + about) < 90:
