@@ -24,6 +24,7 @@ android {
     }
     testBuildType System.getenv("ZP_TEST_RELEASE") ? "release" : "debug"
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress "onnx" }  // Ocr liest die Modelle direkt aus der App
     lint { abortOnError false; checkReleaseBuilds false }
 }
 
@@ -42,7 +43,7 @@ dependencies {
     implementation "androidx.core:core:1.15.0"
     implementation "androidx.webkit:webkit:1.12.1"
     implementation "com.google.android.gms:play-services-mlkit-document-scanner:16.0.0"  // Scanner aus den Play-Diensten, läuft auf dem Gerät
-    implementation "com.google.mlkit:text-recognition:16.0.1"  // Texterkennung auf dem Gerät, Modell liegt in der App
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"  // rechnet die Texterkennung (PaddleOCR, assets/ocr) auf dem Gerät
     androidTestImplementation "androidx.test:runner:1.6.2"
     androidTestImplementation "androidx.test.ext:junit:1.2.1"
     androidTestImplementation "androidx.test.uiautomator:uiautomator:2.3.0"

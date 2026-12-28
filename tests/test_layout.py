@@ -26,6 +26,7 @@ class Reihenfolge(unittest.TestCase):
 
     def test_einfaches(self):
         self.assertEqual(arrange([]), ""); self.assertEqual(arrange([("|", 0, 0, 5, 5), ("  ", 0, 9, 5, 19), (None, 0, 0, 1, 1)]), ""); self.assertEqual(arrange([z("zwei", 80, 130), z("eins", 80, 100)]), "eins\nzwei")
+        self.assertEqual(arrange([z("Herm", 80, 100), z("Kim Muster", 80, 130), z("Intemet: Sle finden Herm Beispiel", 80, 160)]), "Herrn\nKim Muster\nInternet: Sie finden Herm Beispiel")
         self.assertEqual(arrange([z("Rechnung Nr. 7", 80, 100), z("5. Januar 2027", 900, 103)]), "Rechnung Nr. 7  5. Januar 2027")
 
 

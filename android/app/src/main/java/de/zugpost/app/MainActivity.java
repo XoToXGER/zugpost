@@ -107,7 +107,7 @@ public class MainActivity extends Activity implements Core.Sink {
 
     @Override protected void onActivityResult(int n, int code, Intent d) {
         if (lock.result(n, code)) return; Object[] x = waiting.get(n); waiting.remove(n); if (x == null) return; long id = (long) x[0]; if (x[1].equals("ask")) { done(id, true); return; }
-        if (x[1].equals("scan")) { if (code != RESULT_OK || d == null) { done(id, JSONObject.NULL); return; } core.run(() -> { try { done(id, Scan.read(this, d, new File(core.cache(), "in/" + UUID.randomUUID()))); } catch (Exception e) { Log.w(Core.TAG, "Scan", e); fail(id, "Der Scan ließ sich nicht lesen."); } }); return; }
+        if (x[1].equals("scan")) { if (code != RESULT_OK || d == null) { done(id, JSONObject.NULL); return; } core.run(() -> { try { done(id, Scan.read(this, d, new File(core.cache(), "in/" + UUID.randomUUID()), p -> core.emit("{\"ev\":\"scanpage\",\"data\":\"" + p + "\"}"))); } catch (Exception e) { Log.w(Core.TAG, "Scan", e); fail(id, "Der Scan ließ sich nicht lesen."); } }); return; }
         List<Uri> us = new ArrayList<>(); if (code == RESULT_OK && d != null) { if (d.getClipData() != null) for (int i = 0; i < d.getClipData().getItemCount(); i++) us.add(d.getClipData().getItemAt(i).getUri()); else if (d.getData() != null) us.add(d.getData()); }
         core.run(() -> { try {
             if (x[1].equals("save")) { if (us.isEmpty()) { done(id, false); return; } try (InputStream i = new FileInputStream((File) x[2]); OutputStream o = getContentResolver().openOutputStream(us.get(0), "wt")) { copy(i, o); } done(id, true); send("toast", "Gespeichert"); }

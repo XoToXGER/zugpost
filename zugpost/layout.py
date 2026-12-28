@@ -4,9 +4,19 @@ import re
 VALUE = re.compile(r"[-+*(]?\s*(?:EUR|€)?\s*\d[\d.,:/ -]*\s*(?:€|EUR|%|Uhr|kWh|m³|Stk\.?|St\.?)?\)?")
 
 
+FIX = [(re.compile(p), r) for p, r in ((r"^Herm$", "Herrn"), (r"^Herm(?= [A-ZÄÖÜ])", "Herrn"), (r"\bSle\b", "Sie"), (r"\bIntemet\b", "Internet"))]  # „rn“ und „m“, „i“ und „l“ sehen im Kleingedruckten gleich aus
+
+
+def tidy(t):
+    t = re.sub(r"\s+", " ", t).strip()
+    for p, r in FIX:
+        t = p.sub(r, t)
+    return t
+
+
 def arrange(lines):
     """lines: [(Text, links, oben, rechts, unten)] einer Seite. Leerzeilen trennen Abschnitte."""
-    ls = [(re.sub(r"\s+", " ", t).strip(), float(a), float(b), float(c), float(d)) for t, a, b, c, d in lines if re.search(r"\w", t or "")]
+    ls = [(tidy(t), float(a), float(b), float(c), float(d)) for t, a, b, c, d in lines if re.search(r"\w", t or "")]
     if not ls:
         return ""
     hs = sorted(x[4] - x[2] for x in ls); h = max(1.0, hs[len(hs) // 2])
