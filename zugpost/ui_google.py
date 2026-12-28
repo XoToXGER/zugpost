@@ -43,7 +43,7 @@ class GoogleDialog(QDialog):
         self.login = gcal.Login(cid, sec, hint); self.b.setEnabled(False); self.msg.setText("Warte auf die Anmeldung im Browser …"); webbrowser.open(self.login.url)
 
         def done(r):
-            acc, ok = r; self.s.set("google_error", ""); self.b.setEnabled(True); self.msg.setText(f"Verbunden mit {acc}. Die Termine werden geladen.")
+            acc, ok = r; gcal.note(self.s, acc, ""); self.b.setEnabled(True); self.msg.setText(f"Verbunden mit {acc}. Die Termine werden geladen.")
             if hint and acc != hint:
                 tell(self, "Anderes Konto", f"Du hast dich mit {acc} angemeldet, nicht mit {hint}.")
             if not ok:
@@ -67,8 +67,8 @@ class GoogleDialog(QDialog):
 
 class ConflictDialog(QDialog):
     def __init__(self, main):
-        super().__init__(main); self.main, self.s = main, main.store; self.setWindowTitle("Konflikte mit Google"); self.resize(620, 420); v = QVBoxLayout(self); v.addWidget(label("Diese Änderungen konnten nicht übernommen werden. Im Kalender steht derzeit die Fassung von Google. Deine ist hier gesichert.", wrap=True)); self.l = QListWidget(); self.l.setWordWrap(True); self.l.currentItemChanged.connect(self.show_one); v.addWidget(self.l); self.t = label("", wrap=True); v.addWidget(self.t); h = QHBoxLayout(); v.addLayout(h)
-        for t, m in (("Meine Fassung übernehmen", True), ("Google-Fassung behalten", False)):
+        super().__init__(main); self.main, self.s = main, main.store; self.setWindowTitle("Konflikte im Kalender"); self.resize(620, 420); v = QVBoxLayout(self); v.addWidget(label("Diese Änderungen konnten nicht übernommen werden. Im Kalender steht derzeit die Fassung vom Server. Deine ist hier gesichert.", wrap=True)); self.l = QListWidget(); self.l.setWordWrap(True); self.l.currentItemChanged.connect(self.show_one); v.addWidget(self.l); self.t = label("", wrap=True); v.addWidget(self.t); h = QHBoxLayout(); v.addLayout(h)
+        for t, m in (("Meine Fassung übernehmen", True), ("Fassung vom Server behalten", False)):
             b = QPushButton(t); b.clicked.connect(lambda _=0, m=m: self.decide(m)); h.addWidget(b)
         h.addStretch(); c = QPushButton("Später"); c.clicked.connect(self.reject); h.addWidget(c); self.fill()
 
@@ -81,7 +81,7 @@ class ConflictDialog(QDialog):
     def show_one(self, *_):
         c = self.s.one("SELECT * FROM gconflicts WHERE id=?", self.l.currentItem().data(Qt.UserRole)) if self.l.currentItem() else None
         if c:
-            d = lambda e: f"{e['summary']}, {self.main.cal.describe(e)}" + (f", {e['location']}" if e["location"] else ""); g = self.s.one("SELECT * FROM events WHERE calendar_id=? AND gid=?", c["calendar_id"], c["gid"]) if c["gid"] else None; self.t.setText(f"Deine Fassung: {d(json.loads(c['mine']))}\nBei Google: {d(g) if g else 'nicht vorhanden'}")
+            d = lambda e: f"{e['summary']}, {self.main.cal.describe(e)}" + (f", {e['location']}" if e["location"] else ""); g = self.s.one("SELECT * FROM events WHERE calendar_id=? AND gid=?", c["calendar_id"], c["gid"]) if c["gid"] else None; self.t.setText(f"Deine Fassung: {d(json.loads(c['mine']))}\nBei {gcal.service(self.s, c['calendar_id']) or 'Google'}: {d(g) if g else 'nicht vorhanden'}")
 
     def decide(self, mine):
         if self.l.currentItem():

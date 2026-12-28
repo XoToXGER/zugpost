@@ -140,8 +140,8 @@ def ms_text(r, d):
 MS_SCOPE = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
 
 
-def ms_start(client, user=""):
-    r = ms_call("devicecode", user, {"client_id": client, "scope": MS_SCOPE})
+def ms_start(client, user="", scope=MS_SCOPE):
+    r = ms_call("devicecode", user, {"client_id": client, "scope": scope})
     if "device_code" not in r:
         raise AuthError(ms_text(r, "Anmeldung nicht möglich"))
     return r

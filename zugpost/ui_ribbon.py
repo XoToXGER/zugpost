@@ -275,7 +275,7 @@ def calendar_tabs(main):
     c, s, C = main.cal, main.store, Cmd; sync, hilfe, band, fenster = common(main); V = lambda v: dict(go=lambda: c.set_view(v), check=lambda: c.vc.currentData() == v)
 
     def add(x):
-        x.addAction("Neuer Kalender …", c.new_calendar); x.addAction("Google-Kalender verbinden …", c.google); x.addAction("Internetkalender abonnieren …", c.subscribe); x.addAction("Kalenderdatei importieren …", c.import_file)
+        x.addAction("Neuer Kalender …", c.new_calendar); x.addAction("Google-Kalender verbinden …", c.google); [x.addAction(t, f) for t, f in main.engine.mods.join("cal_sources", main)]; x.addAction("Internetkalender abonnieren …", c.subscribe); x.addAction("Kalenderdatei importieren …", c.import_file)
 
     def scale(x):
         for px, t in ((36, "Kompakt"), (48, "Normal"), (72, "Groß"), (110, "Sehr groß")):

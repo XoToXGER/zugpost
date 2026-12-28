@@ -94,8 +94,12 @@ class Engine(QObject):
                 self.finish(i); self.state[a["name"]] = net.friendly(e); self.changed.emit(); self.failed.emit(a["name"], net.friendly(e))
             self.bg(work, done, fail, note)
 
+    def cal_accounts(self):
+        """Abzugleichende Kalenderkonten: Google und was Module beisteuern"""
+        return [(a, gcal.Sync) for a in self.s.get("google_accounts", [])] + self.mods.join("calendars")
+
     def google_soon(self):
-        if not self.offline and self.s.get("google_accounts") and gcal.pending(self.s):
+        if not self.offline and self.cal_accounts() and gcal.pending(self.s):
             self.t_gsoon.start()
 
     def google_stop(self):
@@ -104,21 +108,21 @@ class Engine(QObject):
     def google(self):
         if self.offline or self.stop.is_set():
             return
-        for a in self.s.get("google_accounts", []):
+        for a, cls in self.cal_accounts():
             if a in self.grun:
                 self.gagain = True; continue
             self.grun.add(a); ev = self.gstop
 
             def done(y, a=a):
-                self.grun.discard(a); self.s.set("google_error", "; ".join(y.errors)[:500]); self.calendars.emit(y.changed)
+                self.grun.discard(a); gcal.note(self.s, a, "; ".join(y.errors)[:500]); self.calendars.emit(y.changed)
                 if self.gagain:
                     self.gagain = False; self.t_gsoon.start()
 
             def fail(e, a=a):
-                self.grun.discard(a); auth = isinstance(e, gcal.GAuthError); new = self.s.get("google_error", "") != "auth"; self.s.set("google_error", "auth" if auth else net.friendly(e)); self.calendars.emit(True)
+                self.grun.discard(a); auth = isinstance(e, gcal.GAuthError); new = self.s.get("cal_errors", {}).get(a) != "auth"; gcal.note(self.s, a, "auth" if auth else net.friendly(e)); self.calendars.emit(True)
                 if auth and new:
-                    self.failed.emit("Google-Kalender", str(e))
-            self.bg(lambda _, a=a: gcal.Sync(self.s, a, ev).run(), done, fail); self.threads[-1].google = True
+                    self.failed.emit(f"{cls.NAME}-Kalender", str(e))
+            self.bg(lambda _, a=a, cls=cls: cls(self.s, a, ev).run(), done, fail); self.threads[-1].google = True
 
     def finish(self, i):
         self.run.pop(i, None)

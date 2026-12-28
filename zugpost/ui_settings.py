@@ -135,7 +135,7 @@ class AccountDialog(QDialog):
             return
         if not t["calendar"]:
             tell(main, "Google-Kalender", "Die E-Mail ist eingerichtet. Für den Kalender fehlt noch die Berechtigung: Melde dich noch einmal an und setze bei Google auch die Häkchen für den Kalender."); return
-        c = gcal.client(s); background(s, lambda _: gcal.connect(s, *c, t), lambda r: (s.set("google_error", ""), main.engine.google()), lambda e: tell(main, "Google-Kalender", "Die E-Mail ist eingerichtet, der Kalender noch nicht. Ist bei Google die „Google Calendar API“ eingeschaltet?\n\n" + str(e)))
+        c = gcal.client(s); background(s, lambda _: gcal.connect(s, *c, t), lambda r: (gcal.note(s, r[0], ""), main.engine.google()), lambda e: tell(main, "Google-Kalender", "Die E-Mail ist eingerichtet, der Kalender noch nicht. Ist bei Google die „Google Calendar API“ eingeschaltet?\n\n" + str(e)))
 
     def ms_login(self):
         self.msg.setText("Anmeldung wird vorbereitet …")

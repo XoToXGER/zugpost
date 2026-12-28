@@ -1,7 +1,7 @@
 import json, os, re, uuid
 from datetime import date, datetime, timedelta, timezone
 from PySide6.QtCore import QDate, QPoint, QRect, QRectF, Qt, QTime, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QColorDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
 from . import bezug, extras, gcal, ical, mailutil as mu, ui_extra as X
@@ -324,6 +324,8 @@ class EventDialog(QDialog):
             if n is None:
                 tell(self, "Serie", "Bei dieser Wiederholungsregel lässt sich der Tag nicht automatisch mitverschieben. Bitte die Regel unter „Wiederholen“ neu wählen."); return
             r = n
+        if not self.p.outlook_ok(self.cal.currentData(), mu.split_addresses(self.who.text()) or self.at, self.p.guest(o), "Beim Speichern informiert", "Speichern"):
+            return
         self.e.update(summary=self.title.text().strip() or "(ohne Titel)", location=self.loc.text().strip(), start=st, end=en, allday=int(self.allday.isChecked()), tz=tz, rrule=r, calendar_id=self.cal.currentData(), reminder=self.rem.currentData(), status=self.st.currentData(), category=self.cat.currentData(), private=int(self.priv.isChecked()),
                       attendees=[{**old.get(m.lower(), {"partstat": "NEEDS-ACTION"}), "email": m, "name": n or old.get(m.lower(), {}).get("name", "")} for n, m in mu.split_addresses(self.who.text())], description=self.desc.toPlainText()); self.accept()
 
@@ -337,7 +339,13 @@ class CalendarPage(QWidget):
         n = QToolButton(); n.setObjectName("primary"); n.setText("Neuer Termin"); n.setIcon(icon("plus", "#ffffff")); n.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); n.clicked.connect(lambda: self.new_event()); tb.addWidget(n); tb.addSeparator(); t = QToolButton(); t.setText("Heute"); t.clicked.connect(lambda: self.goto(date.today())); tb.addWidget(t); tb.addWidget(button("left", "Zurück", lambda: self.step(-1))); tb.addWidget(button("right", "Weiter", lambda: self.step(1)))
         self.title = label("", "h1"); self.title.setContentsMargins(10, 0, 0, 0); tb.addWidget(self.title); sp = QWidget(); sp.setSizePolicy(sp.sizePolicy().Policy.Expanding, sp.sizePolicy().Policy.Preferred); tb.addWidget(sp); self.q = QLineEdit(placeholderText="Termine suchen"); self.q.setClearButtonEnabled(True); self.q.setMaximumWidth(200); self.q.textChanged.connect(self.search); tb.addWidget(self.q)
         self.vc = combo(VIEWS, self.s.get("cal_view", "work")); self.vc.activated.connect(lambda: self.set_view(self.vc.currentData())); tb.addWidget(self.vc); mo = button("more", "Kalender-Optionen"); mo.setPopupMode(QToolButton.InstantPopup); m = QMenu(mo); mo.setMenu(m); tb.addWidget(mo)
-        m.addAction("Neue Besprechung über Kontaktliste …", self.group_meeting); m.addSeparator(); m.addAction("Neuer Kalender …", self.new_calendar); m.addAction("Google-Kalender verbinden …", self.google); m.addAction("Internetkalender abonnieren …", self.subscribe); m.addAction("Kalenderdatei importieren …", self.import_file); m.addAction("Exportieren …", self.export); m.addAction("Drucken …", self.print); z = m.addMenu("Zeitskala")
+        m.addAction("Neue Besprechung über Kontaktliste …", self.group_meeting); m.addSeparator(); m.addAction("Neuer Kalender …", self.new_calendar); m.addAction("Google-Kalender verbinden …", self.google); more = []; ne = m.addAction("Internetkalender abonnieren …", self.subscribe); m.addAction("Kalenderdatei importieren …", self.import_file); m.addAction("Exportieren …", self.export); m.addAction("Drucken …", self.print); z = m.addMenu("Zeitskala")
+
+        def fill():  # was Module beisteuern, je nachdem, welche gerade an sind
+            [m.removeAction(a) for a in more]; more.clear()
+            for t, f in main.engine.mods.join("cal_sources", main):
+                a = QAction(t, m); a.triggered.connect(lambda _=0, f=f: f()); m.insertAction(ne, a); more.append(a)
+        m.aboutToShow.connect(fill)
         for px, tx in ((36, "Kompakt"), (48, "Normal"), (72, "Groß"), (110, "Sehr groß")):
             z.addAction(tx, lambda px=px: self.scale(px))
         h = QHBoxLayout(); h.setSpacing(0); v.addLayout(h, 1); side = QWidget(); side.setFixedWidth(300); sv = QVBoxLayout(side); sv.setContentsMargins(6, 6, 6, 6); self.mini = QCalendarWidget(); self.mini.setVerticalHeaderFormat(QCalendarWidget.ISOWeekNumbers); self.mini.setFirstDayOfWeek(Qt.DayOfWeek(self.s.get("first_day", 0) + 1)); mf = self.mini.font(); mf.setPointSizeF(mf.pointSizeF() * .88); self.mini.setFont(mf); self.mini.setMaximumHeight(210); self.mini.clicked.connect(lambda d: self.goto(d.toPython())); sv.addWidget(self.mini)
@@ -371,7 +379,7 @@ class CalendarPage(QWidget):
         if r["kind"] != "ics" and r["access"] in ("", "owner", "writer"):
             m.addAction("Als Standard für neue Termine", lambda: (self.s.set("default_calendar", c), self.main.say(f"Neue Termine landen in „{r['name']}“")))
         if r["kind"] == "google":
-            m.addAction("Google-Verbindung verwalten …", self.google)
+            m.addAction(f"{gcal.service(self.s, c)}-Verbindung verwalten …", self.manager(r["gacc"]))
         else:
             m.addAction("Kalender löschen …", lambda: self.delete_cal(r))
         m.exec(self.cl.viewport().mapToGlobal(p))
@@ -532,8 +540,9 @@ class CalendarPage(QWidget):
         self.show_state(); self.main.engine.google_soon()
 
     def show_state(self):
-        a = self.s.get("google_accounts", []); n = gcal.pending(self.s); k = self.s.one("SELECT COUNT(*) FROM gconflicts")[0]; err = self.s.get("google_error", ""); self.state.setVisible(bool(a)); r = self.s.one("SELECT MIN(synced) FROM calendars WHERE kind='google'")
-        t, ic, c = (f"{k} Konflikt{'e' if k > 1 else ''} prüfen", "flag", "#c9502e") if k else ("Google: neu anmelden", "lock", "#c9502e") if err == "auth" else (f"{n} Änderung{'en' if n > 1 else ''} noch nicht bei Google", "sync", "#a8761a") if n else ("Google: keine Verbindung", "sync", "#a8761a") if err else (f"Google abgeglichen, {short_date(r[0])}" if r and r[0] else "Google wird geladen …", "sync", None)
+        a = [k for k, _ in self.main.engine.cal_accounts()]; n = gcal.pending(self.s); k = self.s.one("SELECT COUNT(*) FROM gconflicts")[0]; err = self.s.get("google_error", ""); self.state.setVisible(bool(a)); r = self.s.one("SELECT MIN(synced) FROM calendars WHERE kind='google'")
+        ns = sorted({"Outlook" if x.endswith("(Outlook)") else "Google" for x in a}); who = ns[0] if len(ns) == 1 else "Kalender"; bad = next((x for x, t in self.s.get("cal_errors", {}).items() if t == "auth"), ""); lost = "Outlook" if bad.endswith("(Outlook)") else "Google"
+        t, ic, c = (f"{k} Konflikt{'e' if k > 1 else ''} prüfen", "flag", "#c9502e") if k else (f"{lost}: neu anmelden", "lock", "#c9502e") if err == "auth" else (f"{n} Änderung{'en' if n > 1 else ''} noch nicht übertragen", "sync", "#a8761a") if n else (f"{who}: Störung" if err else f"{who} abgeglichen, {short_date(r[0])}" if r and r[0] else f"{who} wird geladen …", "sync", "#a8761a" if err else None)
         self.state.setText(t); self.state.setIcon(icon(ic, c)); self.state.setToolTip(err if err != "auth" else "Die Anmeldung ist abgelaufen. Deine Änderungen bleiben gespeichert.")
 
     def state_clicked(self):
@@ -541,7 +550,7 @@ class CalendarPage(QWidget):
             from .ui_google import ConflictDialog
             ConflictDialog(self.main).exec(); self.refresh(); self.synced()
         elif self.s.get("google_error", "") == "auth":
-            self.google()
+            self.manager(next((a for a, t in self.s.get("cal_errors", {}).items() if t == "auth"), ""))()
         else:
             self.main.engine.google()
 
@@ -670,7 +679,16 @@ class CalendarPage(QWidget):
             d = EventDialog(self, n); return d.exec()
         self.split(o, how, ch)
 
+    def outlook_ok(self, cal, at, guest, what, do):
+        """Outlook schreibt Teilnehmern immer selbst. Das darf nicht unbemerkt passieren."""
+        return not at or guest or gcal.service(self.s, cal) != "Outlook" or ask(self, "Teilnehmer informieren", f"{what} Outlook {len(at)} Person(en) automatisch per Mail. Das lässt sich bei Outlook nicht abschalten.", do)
+
+    def manager(self, acc):
+        return next(iter(self.main.engine.mods.join("cal_manage", self.main, acc)), self.google)
+
     def reschedule(self, o, a, b):
+        if not self.outlook_ok(o.e["calendar_id"], json.loads(o.e["attendees"]), self.guest(o.e), "Beim Verschieben informiert", "Verschieben"):
+            self.refresh(); return
         how = "all"
         if o.e["rrule"]:
             how = self.scope("verschieben")
@@ -710,7 +728,10 @@ class CalendarPage(QWidget):
         e = o.e; how = self.scope("löschen") if e["rrule"] else "all"
         if not how or (not e["rrule"] and not ask(self, "Termin löschen", f"„{e['summary']}“ löschen?", "Löschen", danger=True)):
             return
-        acc, at, g = self.mine(e), json.loads(e["attendees"]), gcal.is_google(self.s, e["calendar_id"]); nt = bool(g and at and ask(self, "Teilnehmer informieren", "Soll Google die Teilnehmer benachrichtigen?", "Benachrichtigen", "Nicht benachrichtigen"))
+        acc, at, g = self.mine(e), json.loads(e["attendees"]), gcal.is_google(self.s, e["calendar_id"]); ou = gcal.service(self.s, e["calendar_id"]) == "Outlook"
+        if not self.outlook_ok(e["calendar_id"], at, self.guest(e), "Beim Löschen informiert", "Löschen"):
+            return
+        nt = bool(g and at and not ou and ask(self, "Teilnehmer informieren", "Soll Google die Teilnehmer benachrichtigen?", "Benachrichtigen", "Nicht benachrichtigen"))
         if how == "one":
             cur = self.s.one("SELECT exdates FROM events WHERE id=?", e["id"]); cur and self.s.update("events", e["id"], exdates=json.dumps(sorted(set(json.loads(cur[0])) | {o.key}))); gcal.touch(self.s, e["id"], nt)
         elif how == "rest" and o.key != e["start"]:
@@ -733,6 +754,8 @@ class CalendarPage(QWidget):
 
     def invite(self, i):
         e = self.s.one("SELECT * FROM events WHERE id=?", i); at = json.loads(e["attendees"]) if e else []
+        if at and gcal.service(self.s, e["calendar_id"]) == "Outlook":  # schreibt selbst, gefragt wurde vor dem Speichern
+            return
         if at and gcal.is_google(self.s, e["calendar_id"]):
             if e["dirty"] and not self.guest(e) and ask(self, "Teilnehmer informieren", f"Soll Google {len(at)} Person(en) über „{e['summary']}“ benachrichtigen?", "Benachrichtigen", "Nicht benachrichtigen"):
                 gcal.touch(self.s, i, True)

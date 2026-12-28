@@ -44,7 +44,7 @@ jobs:
         env: {QT_QPA_PLATFORM: offscreen}
         run: |
           tzutil /s "W. Europe Standard Time"
-          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
+          python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_graph tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
           if ($LASTEXITCODE) { exit 1 }
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Installationsprogramm bauen
@@ -100,7 +100,7 @@ jobs:
       - run: pip install -r packaging/requirements.txt
       - name: Tests
         env: {QT_QPA_PLATFORM: offscreen}
-        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
+        run: python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_graph tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
       - run: pyinstaller --noconfirm packaging/zugpost.spec
       - name: Abbild bauen
         run: |
@@ -137,7 +137,7 @@ jobs:
           sudo -u bau makepkg -si --noconfirm
       - name: Tests und Selbsttest
         run: |
-          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
+          QT_QPA_PLATFORM=offscreen python -W ignore -m unittest tests.test_core tests.test_extras tests.test_google tests.test_graph tests.test_ki tests.test_bezug tests.test_sorter tests.test_update tests.test_setup tests.test_smime tests.test_pop tests.test_ollama
           mkdir probe && QTWEBENGINE_DISABLE_SANDBOX=1 timeout 90 xvfb-run -a zugpost --demo --probe "$PWD/probe/cachyos.json"; cat probe/cachyos.json; python packaging/bilder.py probe
       - uses: actions/upload-artifact@v4
         if: always()

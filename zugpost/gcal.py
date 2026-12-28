@@ -51,6 +51,12 @@ def is_google(s, cal):
     return bool(r and r[0] == "google")
 
 
+def service(s, cal):
+    """Anbieter eines abgeglichenen Kalenders, sonst leer"""
+    r = s.one("SELECT gacc FROM calendars WHERE id=? AND kind='google'", cal)
+    return "" if not r else "Outlook" if r[0].endswith("(Outlook)") else "Google"
+
+
 def touch(s, eid, notify=False):
     """Nach jeder lokalen Änderung aufrufen."""
     s.run("UPDATE events SET dirty=1,rev=rev+1,notify=MAX(notify,?) WHERE id=? AND calendar_id IN (SELECT id FROM calendars WHERE kind='google')", int(notify), eid)
@@ -324,6 +330,23 @@ def mail_token(ref):
     return r["access_token"], int(r.get("expires_in", 3600))
 
 
+def forget(s, acc):
+    """Kalender eines Kontos hier entfernen; beim Anbieter bleibt alles"""
+    for c in s.all("SELECT id FROM calendars WHERE gacc=?", acc):
+        for t in ("events", "gdeleted", "gconflicts", "gstale"):
+            s.run(f"DELETE FROM {t} WHERE calendar_id=?", c[0])
+        s.run("DELETE FROM calendars WHERE id=?", c[0])
+    _tok.pop(acc, None); note(s, acc, "")
+
+
+def note(s, acc, text):
+    """Störung je Konto merken; „auth“ heißt: neu anmelden"""
+    d = {k: v for k, v in s.get("cal_errors", {}).items() if k != acc}
+    if text:
+        d[acc] = text
+    s.set("cal_errors", d); s.set("google_error", "auth" if "auth" in d.values() else "; ".join(d.values())[:500])
+
+
 def disconnect(s, acc):
     try:
         if s.one("SELECT 1 FROM accounts WHERE auth='google' AND lower(username)=lower(?)", acc):
@@ -331,34 +354,37 @@ def disconnect(s, acc):
         request("POST", REVOKE, form={"token": creds(acc)["refresh_token"]}, timeout=10)
     except Exception:
         pass
-    for c in s.all("SELECT id FROM calendars WHERE gacc=?", acc):
-        for t in ("events", "gdeleted", "gconflicts", "gstale"):
-            s.run(f"DELETE FROM {t} WHERE calendar_id=?", c[0])
-        s.run("DELETE FROM calendars WHERE id=?", c[0])
-    net.secret_del(f"google-{acc}"); _tok.pop(acc, None); s.set("google_accounts", [a for a in s.get("google_accounts", []) if a != acc])
+    forget(s, acc); net.secret_del(f"google-{acc}"); s.set("google_accounts", [a for a in s.get("google_accounts", []) if a != acc])
 
 
 # --- Abgleich --------------------------------------------------------------
 class Sync:
-    def __init__(self, store, acc, stop=None, sleep=time.sleep):
-        self.s, self.acc, self.stop, self.sleep, self.changed, self.errors = store, acc, stop or threading.Event(), sleep, False, []
+    NAME = "Google"  # msgraph.py nutzt dieselbe Logik für Outlook
 
-    def call(self, method, path, q=None, body=None, etag=None):
-        url = BASE + path + ("?" + urllib.parse.urlencode({k: v for k, v in q.items() if v is not None}) if q else ""); fresh = False
+    def __init__(self, store, acc, stop=None, sleep=time.sleep):
+        self.me = acc; self.s, self.acc, self.stop, self.sleep, self.changed, self.errors = store, acc, stop or threading.Event(), sleep, False, []
+
+    def token(self, fresh):
+        return access(self.acc, fresh)
+
+    def send(self, method, url, body, headers):
+        """Anfrage mit Anmeldung; bei Störungen mehrere Versuche"""
+        fresh = False
         for n in range(5):
-            h = {"Authorization": "Bearer " + access(self.acc, fresh)}; fresh = False
-            if etag:
-                h["If-Match"] = etag
+            h = {**headers, "Authorization": "Bearer " + self.token(fresh)}; fresh = False
             try:
                 return request(method, url, body, h)
             except GError as e:
                 if e.status == 401 and n < 2:
                     fresh = True; continue
                 if e.status == 401:
-                    raise GAuthError("Google lehnt die Anmeldung ab. Bitte neu verbinden.") from None
+                    raise GAuthError(f"{self.NAME} lehnt die Anmeldung ab. Bitte neu verbinden.") from None
                 if not e.temporary or n == 4 or self.stop.is_set():
                     raise
                 self.sleep(min(30, 2 ** n + secrets.randbelow(1000) / 1000))
+
+    def call(self, method, path, q=None, body=None, etag=None):
+        return self.send(method, BASE + path + ("?" + urllib.parse.urlencode({k: v for k, v in q.items() if v is not None}) if q else ""), body, {"If-Match": etag} if etag else {})
 
     def pages(self, path, **q):
         out, tok = [], None
@@ -398,7 +424,7 @@ class Sync:
         for c in self.s.all("SELECT * FROM calendars WHERE gacc=?", self.acc):
             if c["remote"] not in seen:
                 for e in self.s.all("SELECT * FROM events WHERE calendar_id=? AND dirty=1", c["id"]):
-                    self.conflict(c, e, set(), "Der Kalender ist bei Google nicht mehr vorhanden.")
+                    self.conflict(c, e, set(), f"Der Kalender ist bei {self.NAME} nicht mehr vorhanden.")
                 for t in ("events", "gdeleted", "gstale"):
                     self.s.run(f"DELETE FROM {t} WHERE calendar_id=?", c["id"])
                 self.s.run("DELETE FROM calendars WHERE id=?", c["id"]); self.changed = True
@@ -411,7 +437,7 @@ class Sync:
                 self.call("DELETE", self.ev(cal, d["gid"]), {"sendUpdates": "all" if d["notify"] else "none"}, etag=d["etag"] or None)
             except GError as e:
                 if e.status == 412:  # inzwischen geändert: nicht löschen, sondern zeigen
-                    self.errors.append(f"„{d['summary']}“ wurde bei Google inzwischen geändert und deshalb nicht gelöscht.")
+                    self.errors.append(f"„{d['summary']}“ wurde bei {self.NAME} inzwischen geändert und deshalb nicht gelöscht.")
                 elif e.temporary:
                     raise
                 elif e.status not in (404, 410):
@@ -428,7 +454,7 @@ class Sync:
             except GError as x:
                 if x.temporary:
                     raise
-                self.conflict(cal, e, set(), f"Google hat die Änderung abgelehnt: {x.message or x.reason or x.status}"); self.drop_dirty(cal, e)
+                self.conflict(cal, e, set(), f"{self.NAME} hat die Änderung abgelehnt: {x.message or x.reason or x.status}"); self.drop_dirty(cal, e)
             if e["rrule"] or e["recurrence_id"] or (e["raw"] and "recurrence" in e["raw"]):
                 r = self.s.one("SELECT uid FROM events WHERE id=?", e["id"]); fam.add(r[0] if r else e["uid"]); fam.add(e["uid"])
         for u in fam:
@@ -442,7 +468,7 @@ class Sync:
         if not e["etag"]:
             if e["recurrence_id"]:
                 return self.push_new_exception(cal, e, b)
-            body = patch_of(set(b), b, {}, e, True); foreign = e["organizer"] and not any(a.get("self") for a in _j(e["attendees"])) and e["organizer"].lower() != self.acc.lower() and not e["uid"].endswith("@zugpost")
+            body = patch_of(set(b), b, {}, e, True); foreign = e["organizer"] and not any(a.get("self") for a in _j(e["attendees"])) and e["organizer"].lower() != self.me.lower() and not e["uid"].endswith("@zugpost")
             if foreign:  # fremde Einladung oder importierter Termin: Kennung und Organisator behalten
                 body.update(iCalUID=e["uid"], organizer={"email": e["organizer"]}); r = self.call("POST", self.ev(cal) + "/import", None, body)
             else:
@@ -472,15 +498,15 @@ class Sync:
                 r = self.call("PATCH", self.ev(cal, e["gid"]), self.q(e), patch_of(keys, b, base, e), etag); self.cut(cal, e, r); return self.commit(cal, e, r)
             except GError as x:
                 if x.status in (404, 410):
-                    self.conflict(cal, e, keys, "Der Termin wurde bei Google inzwischen gelöscht."); self.gone(e); return
+                    self.conflict(cal, e, keys, f"Der Termin wurde bei {self.NAME} inzwischen gelöscht."); self.gone(e); return
                 if x.status != 412:
                     raise
             now = self.call("GET", self.ev(cal, e["gid"]))
             if now.get("status") == "cancelled":
-                self.conflict(cal, e, keys, "Der Termin wurde bei Google inzwischen gelöscht."); self.gone(e); return
+                self.conflict(cal, e, keys, f"Der Termin wurde bei {self.NAME} inzwischen gelöscht."); self.gone(e); return
             nb = to_body(to_local(now, caltz, cal["defrem"])); theirs = diff(nb, to_body(loc)); clash = {k for k in keys & theirs if nb[k] != b[k]}
             if clash:
-                self.conflict(cal, e, keys, "Der Termin wurde gleichzeitig bei Google geändert."); self.cut(cal, e, now); return self.commit(cal, e, now)
+                self.conflict(cal, e, keys, f"Der Termin wurde gleichzeitig bei {self.NAME} geändert."); self.cut(cal, e, now); return self.commit(cal, e, now)
             keys = {k for k in keys if nb[k] != b[k]}; base, etag = now, now["etag"]
             if not keys:
                 self.cut(cal, e, now); return self.commit(cal, e, now)
@@ -512,7 +538,7 @@ class Sync:
         if m:
             loc = to_local(json.loads(m["raw"]), cal["url"], cal["defrem"]); i = self.instance(cal, m["gid"], wall(e["recurrence_id"], loc), loc)
         if not i or i.get("status") == "cancelled" or not i.get("start"):
-            self.conflict(cal, e, set(), "Dieses Vorkommen der Serie gibt es bei Google nicht mehr."); self.gone(e); return
+            self.conflict(cal, e, set(), f"Dieses Vorkommen der Serie gibt es bei {self.NAME} nicht mehr."); self.gone(e); return
         k = diff(b, to_body(to_local(i, cal["url"], cal["defrem"]))); body = patch_of(k, b, i, e)
         self.commit(cal, e, self.call("PATCH", self.ev(cal, i["id"]), self.q(e), body, i.get("etag")) if body else i)
 
