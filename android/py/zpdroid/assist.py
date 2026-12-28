@@ -212,8 +212,12 @@ def ai_scan(days=7):
 
 
 @api
-def scan_info(text=""):
-    return dict(title=ki.guess(text), accounts=[dict(id=a["id"], name=a["name"]) for a in A.s.all("SELECT * FROM accounts WHERE kind='imap' AND owner=0 AND enabled=1 ORDER BY position,id")], account=A.s.get("scan_account", 0))
+def scan_info(text="", lines=None):
+    """lines: je Seite die erkannten Zeilen mit ihrer Lage, daraus entsteht der Text in Lesereihenfolge"""
+    if lines:
+        from zugpost.layout import arrange
+        text = "\n\n".join(t for t in map(arrange, lines) if t)
+    return dict(text=text, title=ki.guess(text), accounts=[dict(id=a["id"], name=a["name"]) for a in A.s.all("SELECT * FROM accounts WHERE kind='imap' AND owner=0 AND enabled=1 ORDER BY position,id")], account=A.s.get("scan_account", 0))
 
 
 @api
