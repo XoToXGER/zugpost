@@ -21,11 +21,6 @@ Regeln:
 BUSY = """(m.seen=0 AND ?) OR m.flagged=1 OR m.pinned=1 OR m.snooze_until>0 OR EXISTS(SELECT 1 FROM tasks t WHERE t.msg_id=m.id AND t.done=0) OR EXISTS(SELECT 1 FROM hints h WHERE h.msg_id=m.id AND h.status IN ('wait','open'))"""
 
 
-def migrate(store):
-    store.db.execute("CREATE TABLE IF NOT EXISTS sortmap(account_id INT, sender TEXT, folder_id INT, n INT DEFAULT 1, PRIMARY KEY(account_id,sender))")  # gelernte Absender
-    store.db.execute("CREATE TABLE IF NOT EXISTS sorts(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, status TEXT DEFAULT 'wait', folder_id INT, made INT DEFAULT 0, tries INT DEFAULT 0)")  # Vorschläge für neue Mails
-
-
 # --- Ordner ----------------------------------------------------------------
 def prefix(store, aid):
     """Manche Server erlauben Ordner nur unterhalb des Posteingangs"""

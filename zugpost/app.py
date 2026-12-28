@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow, QMenu, QPushButton, QStackedWidget, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, extras, gcal, ical, ki, mailutil as mu, net, ollama, plat, rules, sorter, ui_extra as X, ui_ribbon as R, update
+from . import APP, VERSION, extras, gcal, ical, mailutil as mu, modules, net, plat, rules, ui_extra as X, ui_ribbon as R, update
 from .store import Store, restore_backup
 from .ui_cal import CalendarPage
 from .ui_common import *
@@ -19,10 +19,11 @@ class Engine(QObject):
     changed = Signal(); progress = Signal(str); arrived = Signal(list); failed = Signal(str, str); reminder = Signal(list); calendars = Signal(bool); woke = Signal(int); hinted = Signal(list); open_mails = staticmethod(lambda: ())
 
     def __init__(self, store):
-        super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False); self.ai_run, self.ai_after, self.ai_state = False, 0, ""
+        super().__init__(); self.s, self.run, self.again, self.stop, self.threads, self.sending = store, {}, set(), threading.Event(), [], False; self.offline = store.get("offline", False)
         self.t_sync = QTimer(self); self.t_sync.timeout.connect(self.sync); self.t_out = QTimer(self, interval=1000); self.t_out.timeout.connect(self.outbox); self.t_min = QTimer(self, interval=20000); self.t_min.timeout.connect(self.minute); self.t_push = QTimer(self, singleShot=True, interval=4000); self.t_push.timeout.connect(lambda: self.sync(False)); self.next_ics = 0; self.t_goog = QTimer(self, interval=120000); self.t_goog.timeout.connect(self.google); self.t_gsoon = QTimer(self, singleShot=True, interval=1500); self.t_gsoon.timeout.connect(self.google); self.grun, self.gagain, self.gstop = set(), False, threading.Event(); self.state, self.force, self.next_feeds = {}, False, 0; self.idlers, self.quick, self.saving = {}, set(), False; self.t_wake = QTimer(self, singleShot=True, interval=700); self.t_wake.timeout.connect(self.sync_quick); self.woke.connect(self.wake)
         for r in store.all("SELECT id FROM outbox WHERE status='sendet'"):
             store.update("outbox", r[0], status="Fehler", error="Zugpost wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht schon angekommen ist.")
+        self.mods = modules.Host(store, self)
 
     def start(self):
         self.interval(); self.t_out.start(); self.t_min.start(); QTimer.singleShot(400, self.sync); QTimer.singleShot(1500, self.minute); self.t_goog.start(); QTimer.singleShot(300, self.google)
@@ -75,8 +76,8 @@ class Engine(QObject):
                 new = net.Syncer(self.s, a, note, lambda f: note(None), ev).run(quick is not None)
                 keep = rules.apply(self.s, new); extras.autoreply(self.s, keep)
                 try:
-                    ki.queue(self.s, keep + ki.scans(self.s, a["id"])); sorter.incoming(self.s, keep)
-                except Exception:  # die KI darf den Abgleich nie stören
+                    self.mods.each("fetched", a, keep)
+                except Exception:  # ein Modul darf den Abgleich nie stören
                     traceback.print_exc()
                 return keep
 
@@ -86,7 +87,7 @@ class Engine(QObject):
             def done(new, i=i, a=a):
                 self.finish(i); self.state[a["name"]] = f"Zuletzt abgeglichen um {datetime.now():%H:%M}" + (f", {len(new)} neu" if new else ""); self.changed.emit(); self.progress.emit(f"Aktualisiert um {datetime.now():%H:%M}"); self.idle()
                 if new:
-                    self.arrived.emit(new); self.ai(); self.sort_ready()
+                    self.arrived.emit(new); self.mods.each("due")
                 self.push_soon()
 
             def fail(e, i=i, a=a):
@@ -189,41 +190,11 @@ class Engine(QObject):
         moved = extras.auto_archive(self.s)
         if moved:
             self.changed.emit(); self.progress.emit(f"{len(moved)} alte Nachricht(en) archiviert"); self.push_soon()
-        self.auto_backup(); self.ai(); self.sort_ready()
+        self.auto_backup(); self.mods.each("due")
         if time.time() > self.next_feeds:
             self.next_feeds = time.time() + 3600; self.feeds()
         if time.time() > self.next_ics:
             self.next_ics = time.time() + 3600; self.fetch_calendars()
-
-    # KI-Assistent
-    def ai_reset(self):
-        """Nach geänderten Einstellungen sofort neu versuchen"""
-        self.ai_after, self.ai_state = 0, ""; self.ai()
-
-    def ai(self):
-        if self.ai_run or self.offline or self.stop.is_set() or time.time() < self.ai_after or not self.s.get("ai_on", False) or not self.s.one("SELECT 1 FROM hints WHERE status='wait' UNION SELECT 1 FROM sorts WHERE status='wait' AND ?", int(self.s.get("sort_on", False))):
-            return
-        self.ai_run = True
-
-        def done(new):
-            self.ai_run = False; self.ai_state = ""; self.hinted.emit(new); self.sort_ready()
-
-        def fail(e):
-            self.ai_run = False; first = not self.ai_state; self.ai_state = str(e); self.ai_after = time.time() + (3600 if isinstance(e, ki.Pause) else 300); self.hinted.emit([])
-            if first:
-                self.failed.emit("KI-Assistent", str(e)) if isinstance(e, ki.Pause) else self.progress.emit(f"KI-Assistent: {e}")
-        halt = lambda: self.stop.is_set() or self.offline
-
-        def work(_):
-            new = ki.work(self.s, halt); sorter.judge(self.s, halt); return new
-        self.bg(work, done, fail)
-
-    def sort_ready(self):
-        """Mails für freigeschaltete Ordner verschieben; geöffnete Mails bleiben liegen"""
-        n = sorter.run_ready(self.s, self.open_mails())
-        if n:
-            self.changed.emit(); self.progress.emit(f"{n} Mail{'s' * (n != 1)} einsortiert"); self.push_soon()
-
 
     def auto_backup(self, force=False):
         """Sicherung nach Zeitplan; die ältesten Stände fallen weg."""
@@ -296,11 +267,11 @@ class Main(QMainWindow):
         self.addAction(action(self, "Neue Nachricht", None, self.new_thing, "Ctrl+N")); self.addAction(action(self, "Beenden", None, self.quit, "Ctrl+Shift+Q"))
         for k, f in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1), ("Ctrl+0", 0)):
             self.addAction(action(self, "Zoom", None, lambda f=f: self.mail.reader.view.set_zoom(self.mail.reader.view.zoom * f if f else 1), k))
-        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.hinted.connect(self.hinted); e.open_mails = lambda: {self.mail.reader.mid}; e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
+        e = self.engine; self.ref = QTimer(self, singleShot=True, interval=250); self.ref.timeout.connect(self.refresh); e.changed.connect(lambda: self.ref.isActive() or self.ref.start()); e.progress.connect(self.say); e.arrived.connect(self.arrived); e.failed.connect(self.failure); e.open_mails = lambda: {self.mail.reader.mid}; e.reminder.connect(self.remind); e.calendars.connect(lambda ch: (ch and (self.cal.load_cals(), self.cal.refresh()), self.cal.show_state()))
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(app_icon(), self); tm = QMenu(self); tm.addAction("Öffnen", self.show_up); tm.addAction("Neue E-Mail", lambda: self.compose()); tm.addAction("Abrufen", self.sync_now); tm.addSeparator(); tm.addAction("Beenden", self.quit); self.tray.setContextMenu(tm); self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and self.show_up()); self.tray.messageClicked.connect(self.show_up); self.tray.show()
-        self.t_rib = QTimer(self, singleShot=True, interval=40); self.t_rib.timeout.connect(lambda: self.ribbons and self.ribbons[self.rib.currentIndex()].sync()); self.build_ribbon(); self.go(store.get("module", 0)); self.update_badge(); self.side.refresh(); self.t_side = QTimer(self, interval=60000); self.t_side.timeout.connect(lambda: (self.side.refresh(), self.reminders and self.reminders.tick())); self.t_side.start()
+        self.t_rib = QTimer(self, singleShot=True, interval=40); self.t_rib.timeout.connect(lambda: self.ribbons and self.ribbons[self.rib.currentIndex()].sync()); self.engine.mods.attach(self); self.build_ribbon(); self.go(store.get("module", 0)); self.update_badge(); self.side.refresh(); self.t_side = QTimer(self, interval=60000); self.t_side.timeout.connect(lambda: (self.side.refresh(), self.reminders and self.reminders.tick())); self.t_side.start()
         if store.get("geometry"):
             from PySide6.QtCore import QByteArray
             self.restoreGeometry(QByteArray.fromHex(store.get("geometry").encode()))
@@ -312,7 +283,7 @@ class Main(QMainWindow):
     # Menüband
     def build_ribbon(self):
         """Neu aufbauen, wenn sich etwas geändert hat, das die Schaltflächen betrifft."""
-        g = self.store.get; on = g("ribbon", True); sig = (on, g("ribbon_hidden", []), g("quicksteps"), self.font().toString())
+        g = self.store.get; on = g("ribbon", True); sig = (on, g("ribbon_hidden", []), g("quicksteps"), self.font().toString(), tuple(self.engine.mods.live))
         if sig == self.rib_sig:
             return
         self.rib_sig = sig; old, self.ribbons = self.ribbons, []
@@ -561,74 +532,12 @@ class Main(QMainWindow):
         from .ui_update import UpdateDialog
         UpdateDialog(self)
 
-    # KI-Vorschläge
+    def modules_changed(self):
+        """Ein Modul wurde ein- oder ausgeschaltet"""
+        self.mail.fill_modules(); self.tasks.fill_modules(); self.build_ribbon(); self.hints_changed()
+
     def hints_changed(self):
         self.tasks.refresh(); self.mail.build_tree(); self.mail.reload(); self.mail.reader.ai_bar(); self.side.refresh(); self.sync_ribbon()
-
-    def hinted(self, ids):
-        self.hints_changed(); hs = [h for h in (self.store.one("SELECT * FROM hints WHERE id=?", i) for i in ids) if h and h["status"] in ("open", "done")]
-        if hs:
-            t = hs[0]["title"] if len(hs) == 1 else f"{len(hs)} Mails"; a = "Terminvorschlag" if len(hs) == 1 and hs[0]["kind"] == "event" and hs[0]["status"] == "open" else "Aufgabe angelegt" if all(h["status"] == "done" for h in hs) else "KI-Vorschlag"; self.say(f"{a}: {t}"); self.store.get("ai_notify", False) and self.notify(a, t)
-
-    def ai_accept(self, i):
-        ki.accept(self.store, i); self.say("Aufgabe angelegt"); self.hints_changed()
-
-    def ai_edit(self, i):
-        h = self.store.one("SELECT * FROM hints WHERE id=?", i); m = self.store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); t = self.tasks.edit(None, h["title"], ki.note(m, h["why"]) if m else h["why"], h["msg_id"], h["due"] or h["a"][:10], h["prio"])
-        if t:
-            self.store.update("hints", i, status="done", task_id=t, kind="task"); self.hints_changed()
-
-    def ai_event(self, i):
-        """Vorschlag im Terminfenster zeigen; eingetragen wird erst mit dem Speichern dort"""
-        h = self.store.one("SELECT * FROM hints WHERE id=?", i); m = self.store.one("SELECT * FROM messages WHERE id=?", h["msg_id"]); a = b = None; full = False
-        if h["a"]:
-            a, b, full = datetime.fromisoformat(h["a"]), datetime.fromisoformat(h["b"]), len(h["a"]) <= 10
-        elif h["due"]:
-            a = datetime.fromisoformat(h["due"]); full = True
-        e = self.cal.new_event(a, b, full, summary=h["title"], location=h["place"], description=ki.note(m, h["why"]) if m else h["why"])
-        if e:
-            t = self.store.one("SELECT start,end FROM events WHERE id=?", e); self.store.update("hints", i, kind="event", a=h["a"] or t["start"][:16], b=h["b"] or t["end"][:16]); ki.booked(self.store, i, e); self.say("Termin eingetragen"); self.hints_changed()
-
-    def ai_show(self, i):
-        e = self.store.one("SELECT e.* FROM events e JOIN hints h ON h.event_id=e.id WHERE h.id=?", i)
-        if e:
-            self.go(1); self.cal.goto(datetime.fromisoformat(e["start"][:10]).date())
-        else:
-            self.say("Diesen Termin gibt es nicht mehr.")
-
-    def ai_drop(self, i, never=False):
-        ki.drop(self.store, i, never); self.say("Vorschlag verworfen. Von diesem Absender kommt keiner mehr." if never else "Vorschlag verworfen"); self.hints_changed()
-
-    def ai_undo(self, i):
-        ki.undo(self.store, i); self.say("Aufgabe wieder gelöscht"); self.hints_changed()
-
-    def ai_open(self, i):
-        h = self.store.one("SELECT t.* FROM tasks t JOIN hints h ON h.task_id=t.id WHERE h.id=?", i); self.tasks.edit(h) if h else self.say("Diese Aufgabe gibt es nicht mehr.")
-
-    def ai_check(self):
-        """Markierte Mails sofort von der KI prüfen lassen"""
-        ids = self.mail.all_ids()
-        if not self.store.get("ai_on", False):
-            self.settings("KI-Assistent"); return
-        if not ids or self.engine.offline:
-            self.say("Wähle zuerst eine Mail aus." if not ids else "Offline: Die KI ist nicht erreichbar."); return
-        if len(ids) > 25 and not ask(self, "Mit KI prüfen", f"{len(ids)} Mails prüfen? Geprüft werden höchstens 100 auf einmal.", "Prüfen"):
-            return
-        self.say("Die KI prüft …" if len(ids) == 1 else f"Die KI prüft {min(100, len(ids))} Mails …")
-
-        def work(_):
-            out = []
-            for i in ids[:100]:
-                if self.engine.stop.is_set():
-                    break
-                out.append(ki.check_now(self.store, i))
-            return out
-
-        def done(rs):
-            n = sum(bool(i) for i, _ in rs); self.hints_changed(); self.say((rs[0][1] or "Vorschlag gefunden") if len(rs) == 1 else f"{n} Vorschlag gefunden" if n == 1 else f"{n} Vorschläge gefunden")
-            if len(rs) == 1 and not n:
-                tell(self, "Mit KI prüfen", rs[0][1])
-        background(self.store, work, done, lambda e: (self.hints_changed(), tell(self, "KI-Assistent", str(e) if isinstance(e, (ki.Pause, ki.Later)) else f"Fehlgeschlagen: {e}", True)))
 
     def contact_from_mail(self, mid):
         r = self.store.one("SELECT * FROM messages WHERE id=?", mid); n = (r["sender_name"] or "").split(); self.people.new(name=r["sender_name"], first=" ".join(n[:-1]), last=n[-1] if n else "", emails=json.dumps([r["sender"]]))
@@ -774,7 +683,7 @@ class Main(QMainWindow):
         n = self.store.one("SELECT COUNT(*) FROM outbox WHERE status='wartet'")[0]
         if n and not self.silent and not ask(self, "Beenden", f"{n} Nachricht(en) warten noch auf den Versand und werden erst beim nächsten Start gesendet. Trotzdem beenden?", "Beenden"):
             self.quitting = False; e.ignore(); return
-        ollama.halt(); self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
+        self.engine.mods.each("halt"); self.voice.stop(); self._sp[1] and self._sp[1].close(); self._sp = (None, None); self.store.get("empty_on_quit", False) and X.empty_trash(self, True)
         self.notes.save(); self.mail.save_state(); self.store.set("geometry", bytes(self.saveGeometry().toHex()).decode()); self.engine.shutdown(); [shutil.rmtree(d, ignore_errors=True) for d in self.tempdirs]; e.accept(); QApplication.instance().quit()
 
 
@@ -847,7 +756,7 @@ def probe(w, path):
         out["keyring"] = repr(e)
     sp = w.speller(); out["spell"] = {x: sp.ask(x) for x in ("Haus", "Hauss", "house", "hoouse")} if sp else None; QTimer.singleShot(4000, lambda: (w.mail.list.setCurrentIndex(w.mail.model.index(1, 0))))
 
-    out["html"] = ""
+    out["html"], out["modules"] = "", sorted(w.engine.mods.live)
 
     def got(t):
         out["html"] = t

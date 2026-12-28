@@ -2,7 +2,7 @@ import json, os, re, time, webbrowser
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, ui_extra as X, ui_ki, ui_smime, ui_sort
+from . import APP, VERSION, extras, gcal, mailutil as mu, net, plat, rules, modules, ui_extra as X, ui_smime
 from .ui_common import *
 from .ui_misc import boxes
 
@@ -225,9 +225,27 @@ class RuleDialog(QDialog):
 class Settings(QDialog):
     def __init__(self, main, page="Allgemein"):
         super().__init__(main); self.main, self.s = main, main.store; self.setWindowTitle("Einstellungen"); self.resize(900, 640); h = QHBoxLayout(); v = QVBoxLayout(self); v.addLayout(h, 1); self.nav = QListWidget(); self.nav.setFixedWidth(170); self.nav.setSpacing(4); h.addWidget(self.nav); self.st = QStackedWidget(); h.addWidget(self.st, 1)
-        for n, f in (("Allgemein", self.general), ("Ansicht", self.view), ("Menüband", self.ribbon), ("Symbolleiste", self.toolbar), ("Schreiben", self.writing), ("Rechtschreibung", self.spelling), ("Signaturen", self.signatures), ("Kalender", self.calendar), ("Kontakte und Aufgaben", self.people), ("Erinnerungen", self.reminding), ("Suchen", self.searching), ("Konten", self.accounts), ("KI-Assistent", lambda l: ui_ki.page(self, l)), ("Sortieren", lambda l: ui_sort.page(self, l)), ("Abwesenheit", self.away), ("Regeln", self.rules), ("Verschlüsselung", lambda l: ui_smime.page(self, l)), ("QuickSteps", self.steps), ("Aufräumen", self.cleaning), ("Kategorien", self.cats), ("Vorlagen", self.templates), ("Blockiert", self.blocked), ("Daten", self.data), ("Hilfe", self.help)):
-            w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(18, 10, 18, 10); l.addWidget(label(n, "h1")); f(l); sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QScrollArea.NoFrame); sc.setWidget(w); self.st.addWidget(sc); self.nav.addItem(n)
+        self.build()
         self.nav.currentRowChanged.connect(self.st.setCurrentIndex); self.nav.setCurrentRow(next(i for i in range(self.nav.count()) if self.nav.item(i).text() == page)); c = QPushButton("Schließen"); c.clicked.connect(self.accept); r = QHBoxLayout(); r.addStretch(); r.addWidget(c); v.addLayout(r)
+
+    def build(self, page=None):
+        """Seiten anlegen; nach dem Umschalten eines Moduls noch einmal"""
+        self.nav.blockSignals(True); self.nav.clear()
+        while self.st.count():
+            w = self.st.widget(0); self.st.removeWidget(w); w.deleteLater()
+        for n, f in (("Allgemein", self.general), ("Ansicht", self.view), ("Menüband", self.ribbon), ("Symbolleiste", self.toolbar), ("Schreiben", self.writing), ("Rechtschreibung", self.spelling), ("Signaturen", self.signatures), ("Kalender", self.calendar), ("Kontakte und Aufgaben", self.people), ("Erinnerungen", self.reminding), ("Suchen", self.searching), ("Konten", self.accounts), *self.main.engine.mods.join("pages", self), ("Abwesenheit", self.away), ("Regeln", self.rules), ("Verschlüsselung", lambda l: ui_smime.page(self, l)), ("QuickSteps", self.steps), ("Aufräumen", self.cleaning), ("Kategorien", self.cats), ("Vorlagen", self.templates), ("Blockiert", self.blocked), ("Module", self.modules), ("Daten", self.data), ("Hilfe", self.help)):
+            w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(18, 10, 18, 10); l.addWidget(label(n, "h1")); f(l); sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QScrollArea.NoFrame); sc.setWidget(w); self.st.addWidget(sc); self.nav.addItem(n)
+        self.nav.blockSignals(False)
+        if page:
+            n = next(i for i in range(self.nav.count()) if self.nav.item(i).text() == page); self.nav.setCurrentRow(n); self.st.setCurrentIndex(n)
+
+    def modules(self, l):
+        h = self.main.engine.mods; l.addWidget(label("Schalte ab, was du nicht brauchst. Abgeschaltete Module verschwinden aus Menüs und Einstellungen, ihre Daten bleiben erhalten. Der belegte Arbeitsspeicher wird beim nächsten Start frei.", "dim", True))
+        for i in modules.ALL:
+            c = QCheckBox(i.name); c.setChecked(i.key in h.live); f = c.font(); f.setBold(True); c.setFont(f); l.addSpacing(8); l.addWidget(c); l.addWidget(label(i.text, "dim", True)); c.toggled.connect(lambda on, k=i.key: QTimer.singleShot(0, lambda: (h.set(k, on), self.build("Module"))))
+            if i.key in h.errors:
+                l.addWidget(label("Dieses Modul ließ sich nicht starten: " + h.errors[i.key], "dim", True))
+        l.addStretch()
 
     def ch(self, f, key, text, default):
         c = QCheckBox(text); c.setChecked(bool(self.s.get(key, default))); c.toggled.connect(lambda x: (self.s.set(key, x), self.live())); f.addRow("", c)

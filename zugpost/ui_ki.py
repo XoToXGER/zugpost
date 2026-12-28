@@ -215,9 +215,3 @@ def page(dlg, l):
         if ok and mu.valid_address(t) and t not in s.get("ai_optout", []):
             out.addItem(t); keep()
     oa.clicked.connect(add); od.clicked.connect(lambda: out.currentRow() >= 0 and (out.takeItem(out.currentRow()), keep())); mk.clicked.connect(lambda: setup()); upd.clicked.connect(lambda: setup(s.get("ai_local"))); dl.clicked.connect(drop); local(); show(); state(); e.ai_state and say(e.ai_state, False)
-
-
-def guarded(w, fn, ok, bad):
-    """background(), dessen Antwort verfällt, wenn das Fenster inzwischen geschlossen ist"""
-    from shiboken6 import isValid
-    background(w.s, fn, lambda r: isValid(w) and w.isVisible() and ok(r), lambda x: isValid(w) and w.isVisible() and bad(x))

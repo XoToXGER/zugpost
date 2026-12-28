@@ -3,7 +3,7 @@ import os, re
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QStackedWidget, QTabBar, QTextBrowser, QToolButton, QVBoxLayout, QWidget
-from . import APP, VERSION, rules, ui_common as U, ui_extra as X, ui_insert as I, ui_sort as O
+from . import APP, VERSION, rules, ui_common as U, ui_extra as X, ui_insert as I
 from .ui_common import *
 from .plat import keys
 from PySide6.QtSvg import QSvgRenderer
@@ -253,8 +253,8 @@ def mail_tabs(main):
                    ("Löschen", [C("Ignorieren", "r_ignore", lambda: m.mute(row()["thread"], not muted()), check=muted, when=one), C("Aufräumen", "r_clean", menu=m.fill_clean), C("Junk-E-Mail", "r_junk", menu=junk), C("Löschen", "r_delete", T("delete"), when=sel, big=True, key="Entf"), C("Archivieren", "r_archive", T("archive"), when=sel, big=True, key="Rücktaste")]),
                    ("Antworten", [C("Antworten", "r_reply", T("reply"), when=sel, big=True, key="Strg+R"), C("Allen\nantworten", "r_replyall", T("replyall"), when=sel, big=True, key="Strg+Umschalt+R"), C("Weiter-\nleiten", "r_forward", T("forward"), when=sel, big=True, key="Strg+Umschalt+F"), C("Besprechung", "r_meeting", T("meeting"), when=one, key="Strg+Alt+R"), C("Als Anlage", "r_attfwd", T("attfwd"), when=sel, key="Strg+Alt+F"), C("Erneut senden", "r_again", lambda: m.reply("again"), when=one)]),
                    ("QuickSteps", steps),
-                   ("Verschieben", [C("Verschieben", "r_move", menu=m.fill_move, when=sel, big=True), C("Regeln", "r_rules", menu=rule, big=True), C("Kopieren", "r_copy", menu=lambda x: m.fill_move(x, True), when=sel), C("Sortieren", "r_sorter", menu=lambda x: O.fill_menu(main, x))]),
-                   ("Kategorien", [C("Ungelesen/Gelesen", "r_read", T("read"), when=sel, key="Strg+Q"), C("Kategorisieren", "r_tag", menu=m.fill_cats, when=sel), C("Nachverfolgung", "r_flag", menu=lambda x: X.fill_due(m, x), when=sel), C("Anheften", "r_pin", T("pin"), when=sel), C("Zurückstellen", "r_snooze", menu=m.fill_snooze, when=sel), C("Mit KI prüfen", "r_ai", main.ai_check, when=sel)]),
+                   ("Verschieben", [C("Verschieben", "r_move", menu=m.fill_move, when=sel, big=True), C("Regeln", "r_rules", menu=rule, big=True), C("Kopieren", "r_copy", menu=lambda x: m.fill_move(x, True), when=sel), *main.engine.mods.join("commands", "mail/move", main, sel)]),
+                   ("Kategorien", [C("Ungelesen/Gelesen", "r_read", T("read"), when=sel, key="Strg+Q"), C("Kategorisieren", "r_tag", menu=m.fill_cats, when=sel), C("Nachverfolgung", "r_flag", menu=lambda x: X.fill_due(m, x), when=sel), C("Anheften", "r_pin", T("pin"), when=sel), C("Zurückstellen", "r_snooze", menu=m.fill_snooze, when=sel), *main.engine.mods.join("commands", "mail/mark", main, sel)]),
                    ("Suchen", [C("Kontakte", "r_book", lambda: main.go(2)), C("E-Mail filtern", "r_filter", menu=filters), C("Als Suchordner", "r_sfolder", m.save_search)]),
                    ("Sprache", [C("Laut\nvorlesen", "r_sound", T("aloud"), when=one, big=True)])]),
         sync,

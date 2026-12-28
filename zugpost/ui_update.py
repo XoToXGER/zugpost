@@ -5,7 +5,6 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout
 from . import VERSION, plat, update as U
 from .ui_common import *
-from .ui_ki import guarded
 
 
 class UpdateDialog(QDialog):

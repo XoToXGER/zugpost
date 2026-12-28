@@ -231,3 +231,9 @@ def plain_tip(t):
 def short_name(n, k=36):
     """Dateinamen in der Mitte kürzen, damit die Endung immer sichtbar bleibt"""
     return n if len(n) <= k else n[:k - 15] + " … " + n[-12:]
+
+
+def guarded(w, fn, ok, bad):
+    """background(), dessen Antwort verfällt, wenn das Fenster inzwischen geschlossen ist"""
+    from shiboken6 import isValid
+    background(w.s, fn, lambda r: isValid(w) and w.isVisible() and ok(r), lambda x: isValid(w) and w.isVisible() and bad(x))

@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDateEdit, QDialog,
                                QSplitter, QTableWidget, QTableWidgetItem, QToolBar, QToolButton, QVBoxLayout, QWidget)
 from . import extras, ical, mailutil as mu
 from .ui_common import *
-from .ui_ki import Panel
 
 
 def primary(text, slot, ic="plus"):
@@ -172,10 +171,15 @@ class TasksPage(QWidget):
 
     def __init__(self, main):
         super().__init__(); self.main, self.s = main, main.store; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); self.tb = tb = QToolBar(); v.addWidget(tb); tb.addWidget(primary("Neue Aufgabe", self.edit)); tb.addSeparator(); self.dn = QCheckBox("Erledigte anzeigen"); self.dn.toggled.connect(self.refresh); tb.addWidget(self.dn); tb.addWidget(spacer()); self.quick = QLineEdit(placeholderText="Schnell hinzufügen und Eingabe drücken"); self.quick.setMaximumWidth(340); self.quick.returnPressed.connect(self.add); tb.addWidget(self.quick)
-        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); self.ai = Panel(main); v.addWidget(self.ai); v.addWidget(self.t, 1); self.t.itemSelectionChanged.connect(main.sync_ribbon); self.refresh()
+        self.t = QTableWidget(0, 4); self.t.setHorizontalHeaderLabels(["", "Aufgabe", "Fällig", "Priorität"]); self.t.verticalHeader().hide(); self.t.setShowGrid(False); self.t.setSelectionBehavior(QAbstractItemView.SelectRows); self.t.setEditTriggers(QAbstractItemView.NoEditTriggers); self.t.setColumnWidth(0, 34); self.t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); self.t.setColumnWidth(2, 130); self.t.itemChanged.connect(self.tick); self.t.doubleClicked.connect(lambda i: i.column() and self.edit(self.rows[i.row()])); self.t.setContextMenuPolicy(Qt.CustomContextMenu); self.t.customContextMenuRequested.connect(self.menu); self.heads = QVBoxLayout(); v.addLayout(self.heads); v.addWidget(self.t, 1); self.fill_modules(); self.t.itemSelectionChanged.connect(main.sync_ribbon); self.refresh()
+
+    def fill_modules(self):
+        while self.heads.count():
+            w = self.heads.takeAt(0).widget(); w.hide(); w.deleteLater()
+        [self.heads.addWidget(w) for w in self.main.engine.mods.each("tasks_head", self.main)]
 
     def refresh(self, *_):
-        self.ai.refresh(); self.rows = self.s.all("SELECT * FROM tasks" + ("" if self.dn.isChecked() else " WHERE done=0") + " ORDER BY done,due='',due,priority DESC,id"); self.t.blockSignals(True); self.t.setRowCount(len(self.rows)); td = date.today().isoformat()
+        self.main.engine.mods.each("tasks_shown"); self.rows = self.s.all("SELECT * FROM tasks" + ("" if self.dn.isChecked() else " WHERE done=0") + " ORDER BY done,due='',due,priority DESC,id"); self.t.blockSignals(True); self.t.setRowCount(len(self.rows)); td = date.today().isoformat()
         for i, r in enumerate(self.rows):
             c = QTableWidgetItem(); c.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable); c.setCheckState(Qt.Checked if r["done"] else Qt.Unchecked); self.t.setItem(i, 0, c)
             for k, t in ((1, r["title"]), (2, date.fromisoformat(r["due"]).strftime("%d.%m.%Y") if r["due"] else ""), (3, dict(self.PR)[r["priority"]] if r["priority"] else "")):

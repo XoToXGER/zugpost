@@ -4,7 +4,7 @@ from PySide6.QtCore import QDateTime, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QImage, QFont, QTextCharFormat, QTextCursor, QTextListFormat
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QCompleter, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
-from . import ki, mailutil as mu, pgp, plat, smime, ui_extra as X, ui_insert as I, ui_ribbon as R, ui_signature as G
+from . import mailutil as mu, pgp, plat, smime, ui_extra as X, ui_insert as I, ui_ribbon as R, ui_signature as G
 from .ui_common import *
 
 
@@ -175,7 +175,7 @@ class Compose(QMainWindow):
         self.bcc.setVisible(True); self.bcc_l.setVisible(True); self.b_bcc.hide()
 
     def signature(self):
-        a = self.acc(); s = self.plain_signature(); return ki.with_notice(self.s, a["id"], s) if a and self.named != "none" else s
+        a = self.acc(); s = self.plain_signature(); return next(iter(self.main.engine.mods.each("notice", a["id"], s)), s) if a and self.named != "none" else s
 
     def plain_signature(self):
         a = self.acc(); k = self.named

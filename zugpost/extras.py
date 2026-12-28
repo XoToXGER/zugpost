@@ -13,7 +13,9 @@ COLUMNS = (("messages", "due", "TEXT DEFAULT ''"), ("messages", "remind", "INT D
 def migrate(store):
     store.db.execute("CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY, name TEXT, url TEXT, folder_id INT, seen TEXT DEFAULT '[]', error TEXT DEFAULT '')")
     store.db.execute("CREATE TABLE IF NOT EXISTS hints(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, msgid TEXT DEFAULT '', status TEXT DEFAULT 'wait', rel TEXT DEFAULT '', prio INT DEFAULT 0, title TEXT DEFAULT '', due TEXT DEFAULT '', why TEXT DEFAULT '', task_id INT, tries INT DEFAULT 0, error TEXT DEFAULT '', made INT DEFAULT 0)"); store.db.execute("CREATE INDEX IF NOT EXISTS h_msgid ON hints(msgid)")  # KI-Vorschläge
-    from . import smime, sorter; sorter.migrate(store); smime.migrate(store)
+    store.db.execute("CREATE TABLE IF NOT EXISTS sortmap(account_id INT, sender TEXT, folder_id INT, n INT DEFAULT 1, PRIMARY KEY(account_id,sender))")  # Sortier-Assistent: gelernte Absender
+    store.db.execute("CREATE TABLE IF NOT EXISTS sorts(id INTEGER PRIMARY KEY, msg_id INT UNIQUE, status TEXT DEFAULT 'wait', folder_id INT, made INT DEFAULT 0, tries INT DEFAULT 0)")  # Vorschläge für neue Mails
+    from . import smime; smime.migrate(store)
     store.db.execute("CREATE TABLE IF NOT EXISTS pop(account_id INT, uidl TEXT, loaded INT DEFAULT 0, PRIMARY KEY(account_id,uidl))")
     for t, c, d in COLUMNS:
         if c not in [r[1] for r in store.all(f"PRAGMA table_info({t})")]:
