@@ -1,3 +1,16 @@
+## 0.20.0 (28.12.2026)
+
+### Neu
+
+- Mails hängen jetzt sichtbar an dem, was daraus entstanden ist: Im Termin und in der Aufgabe steht eine Zeile mit Absender und Betreff, ein Klick öffnet die Mail. Über der Mail steht, welcher Termin oder welche Aufgabe daraus wurde. Das bleibt auch nach dem Verschieben so. Löschst du eine solche Mail, weist Zugpost dich darauf hin.
+- Android: neue Texterkennung beim Scannen von Post. Sie liest genauer, hält Spalten und Tabellen auseinander und schlägt einen Titel aus Absender und Betreff vor. Alles läuft auf dem Gerät. Die App ist dadurch größer, rund 75 MB.
+- KI-Assistent und Sortieren lassen sich unter Einstellungen > Module ganz abschalten. Deine Daten bleiben dabei erhalten.
+
+### Geändert
+
+- Zugpost am PC braucht weniger Arbeitsspeicher und startet schneller, vor allem bei großen Postfächern. Auch der Download ist kleiner.
+- Beim Verschieben von Mails mit der Maus hängt nur noch ein kleines Etikett mit Anzahl und Ziel am Zeiger statt der ganzen blauen Zeilen.
+
 ## 0.19.0 (27.12.2026)
 
 ### Neu
